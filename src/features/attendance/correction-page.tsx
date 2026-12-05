@@ -5,12 +5,12 @@ import {
   getCoreRowModel,
   useReactTable,
   type ColumnDef,
-  type RowSelectionState,
   type Table as TanStackTable,
 } from '@tanstack/react-table'
 import { Check, Eye, LoaderCircle, RefreshCcw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
+import { usePersistentRowSelection } from '@/hooks/use-persistent-row-selection'
 import { type NavigateFn, useTableUrlState } from '@/hooks/use-table-url-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -148,7 +148,7 @@ export function AttendanceCorrectionPage({
   )
 }
 
-function CorrectionTable({
+export function CorrectionTable({
   result,
   search,
   navigate,
@@ -171,23 +171,25 @@ function CorrectionTable({
 }) {
   const businessDate =
     typeof search.businessDate === 'string' ? search.businessDate : undefined
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
   const [bulkOpen, setBulkOpen] = useState(false)
-  const pageItemKey = (result.data?.items ?? [])
-    .map((item) => item.uid)
-    .join('|')
   const selectionScopeKey = JSON.stringify([
-    search.filter,
+    bulkSite,
     search.site,
-    search.employeeTypeFilter,
-    search.productionSection,
-    search.approvalStatus,
     search.businessDate,
-    search.page,
-    search.pageSize,
-    pageItemKey,
+    canApprove,
   ])
-  useEffect(() => setRowSelection({}), [selectionScopeKey])
+  const selection = usePersistentRowSelection<AttendanceCorrection>(
+    result.data?.items ?? [],
+    (item) => item.uid,
+    {
+      scopeKey: selectionScopeKey,
+      maxSelected: 50,
+      isSelectable: (item) =>
+        canApprove && Boolean(bulkSite) && item.approvalStatus === 'PENDING',
+    }
+  )
+  const { rowSelection, onRowSelectionChange } = selection
+  useEffect(() => setBulkOpen(false), [selectionScopeKey])
   const columns = useMemo<ColumnDef<AttendanceCorrection>[]>(
     () => [
       ...(canApprove && bulkSite
@@ -345,7 +347,7 @@ function CorrectionTable({
     onGlobalFilterChange: url.onGlobalFilterChange,
     onColumnFiltersChange: url.onColumnFiltersChange,
     onPaginationChange: url.onPaginationChange,
-    onRowSelectionChange: setRowSelection,
+    onRowSelectionChange,
     enableRowSelection: (row) =>
       canApprove &&
       Boolean(bulkSite) &&
@@ -424,6 +426,7 @@ function CorrectionTable({
       {bulkSite && (
         <DataTableBulkActions
           table={table}
+          selectedCount={selection.selectedItems.length}
           entityName='koreksi'
           entityNamePlural='koreksi'
         >
@@ -549,9 +552,7 @@ function CorrectionTable({
           open={bulkOpen}
           onOpenChange={setBulkOpen}
           site={bulkSite}
-          items={table
-            .getFilteredSelectedRowModel()
-            .rows.map((row) => row.original)}
+          items={selection.selectedItems}
           onFinished={() => table.resetRowSelection()}
         />
       )}
@@ -923,7 +924,7 @@ function paginationSummary(page: number, pageSize: number, total: number) {
     : 'Tidak ada data.'
 }
 function tableSelectedCount<T>(table: TanStackTable<T>) {
-  return table.getFilteredSelectedRowModel().rows.length
+  return Object.values(table.getState().rowSelection).filter(Boolean).length
 }
 function siteLabel(site: AttendanceSiteCode) {
   return site[0] + site.slice(1).toLowerCase()

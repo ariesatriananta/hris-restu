@@ -6,7 +6,6 @@ import {
   getCoreRowModel,
   useReactTable,
   type ColumnDef,
-  type RowSelectionState,
 } from '@tanstack/react-table'
 import {
   AlertTriangle,
@@ -25,6 +24,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { currentListReturnTo } from '@/lib/list-return-to'
 import { cn } from '@/lib/utils'
 import { useKpiVisibility } from '@/hooks/use-kpi-visibility'
+import { usePersistentRowSelection } from '@/hooks/use-persistent-row-selection'
 import {
   siteScopeLabel,
   useSiteScopeFilter,
@@ -631,7 +631,7 @@ function monitoringViewIsActive(
   return attendance.length === 1 && attendance[0] === view && !quality.length
 }
 
-function MonitoringTable({
+export function MonitoringTable({
   result,
   search,
   navigate,
@@ -668,7 +668,31 @@ function MonitoringTable({
 }) {
   const returnTo = currentListReturnTo()
   const [bulkAction, setBulkAction] = useState<MonitoringBulkAction>()
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const selectionScope = JSON.stringify([
+    bulkSite,
+    search.site,
+    search.businessDate,
+    bulkAction,
+    canCorrect,
+    canApprove,
+    canApproveClassification,
+    canClassify,
+  ])
+  const selection = usePersistentRowSelection<AttendanceMonitoringRecord>(
+    result.data?.items ?? [],
+    (item) => item.uid,
+    {
+      scopeKey: selectionScope,
+      maxSelected: 50,
+      isSelectable: (item) =>
+        Boolean(
+          bulkAction &&
+          bulkSite &&
+          item.availableActions[bulkActionKey(bulkAction)]
+        ),
+    }
+  )
+  const { rowSelection, onRowSelectionChange: setRowSelection } = selection
   const [bulkOpen, setBulkOpen] = useState(false)
   const columns = useMemo<ColumnDef<AttendanceMonitoringRecord>[]>(
     () => [
@@ -676,37 +700,31 @@ function MonitoringTable({
         ? [
             {
               id: 'select',
-              header: ({ table }) => (
-                <Checkbox
-                  checked={
-                    table.getSelectedRowModel().rows.length > 0 &&
-                    table.getSelectedRowModel().rows.length ===
-                      Math.min(
-                        50,
-                        table
-                          .getRowModel()
-                          .rows.filter((row) => row.getCanSelect()).length
-                      )
-                      ? true
-                      : table.getSelectedRowModel().rows.length > 0
-                        ? 'indeterminate'
-                        : false
-                  }
-                  onCheckedChange={(value) => {
-                    if (!value) return table.resetRowSelection()
-                    setRowSelection(
-                      Object.fromEntries(
-                        table
-                          .getRowModel()
-                          .rows.filter((row) => row.getCanSelect())
-                          .slice(0, 50)
-                          .map((row) => [row.id, true])
-                      )
-                    )
-                  }}
-                  aria-label='Pilih semua baris yang memenuhi syarat'
-                />
-              ),
+              header: ({ table }) => {
+                const eligible = table
+                  .getRowModel()
+                  .rows.filter((row) => row.getCanSelect())
+                const allSelected =
+                  eligible.length > 0 &&
+                  eligible.every((row) => row.getIsSelected())
+                const someSelected = eligible.some((row) => row.getIsSelected())
+                return (
+                  <Checkbox
+                    checked={allSelected || (someSelected && 'indeterminate')}
+                    onCheckedChange={(checked) => {
+                      table.setRowSelection((current) => {
+                        const next = { ...current }
+                        for (const row of eligible) {
+                          if (checked) next[row.id] = true
+                          else delete next[row.id]
+                        }
+                        return next
+                      })
+                    }}
+                    aria-label='Pilih semua baris yang memenuhi syarat'
+                  />
+                )
+              },
               cell: ({ row }) => (
                 <Checkbox
                   checked={row.getIsSelected()}
@@ -954,22 +972,9 @@ function MonitoringTable({
       },
     ],
   })
-  const selectionScope = JSON.stringify({
-    businessDate: search.businessDate,
-    filter: search.filter,
-    site: search.site,
-    employeeType: search.employeeType,
-    productionSection: search.productionSection,
-    attendanceStatus: search.attendanceStatus,
-    qualityStatus: search.qualityStatus,
-    abnormalReason: search.abnormalReason,
-    page: search.page,
-    pageSize: search.pageSize,
-  })
   useEffect(() => {
-    setRowSelection({})
     setBulkOpen(false)
-  }, [bulkAction, selectionScope])
+  }, [selectionScope])
   const selectedRowCount = Object.values(rowSelection).filter(Boolean).length
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
@@ -1009,9 +1014,7 @@ function MonitoringTable({
     getCoreRowModel: getCoreRowModel(),
   })
   const data = result.data
-  const selectedRecords = table
-    .getSelectedRowModel()
-    .rows.map((row) => row.original)
+  const selectedRecords = selection.selectedItems
   return (
     <div className='space-y-4'>
       {(canCorrect || canApprove || canClassify) && (
@@ -1106,6 +1109,7 @@ function MonitoringTable({
       {bulkAction && bulkSite && (
         <DataTableBulkActions
           table={table}
+          selectedCount={selectedRecords.length}
           entityName='attendance'
           entityNamePlural='attendance'
         >

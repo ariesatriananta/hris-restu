@@ -5,7 +5,6 @@ import {
   getCoreRowModel,
   useReactTable,
   type ColumnDef,
-  type RowSelectionState,
   type Table as TanStackTable,
 } from '@tanstack/react-table'
 import {
@@ -21,6 +20,7 @@ import {
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
+import { usePersistentRowSelection } from '@/hooks/use-persistent-row-selection'
 import {
   siteScopeLabel,
   useSiteScopeFilter,
@@ -293,7 +293,7 @@ export function AttendanceClassificationPage({
   )
 }
 
-function ClassificationTable({
+export function ClassificationTable({
   result,
   search,
   navigate,
@@ -317,25 +317,26 @@ function ClassificationTable({
   bulkSite?: AttendanceSiteCode
   onOpen: (item: AttendanceClassification) => void
 }) {
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
   const [bulkOpen, setBulkOpen] = useState(false)
-  const pageItemKey = (result.data?.items ?? [])
-    .map((item) => item.uid)
-    .join('|')
   const selectionScopeKey = JSON.stringify([
-    search.filter,
+    bulkSite,
     search.site,
-    search.employeeTypeFilter,
-    search.productionSection,
-    search.classificationType,
-    search.approvalStatus,
     search.dateFrom,
     search.dateTo,
-    search.page,
-    search.pageSize,
-    pageItemKey,
+    canApprove,
   ])
-  useEffect(() => setRowSelection({}), [selectionScopeKey])
+  const selection = usePersistentRowSelection<AttendanceClassification>(
+    result.data?.items ?? [],
+    (item) => item.uid,
+    {
+      scopeKey: selectionScopeKey,
+      maxSelected: 50,
+      isSelectable: (item) =>
+        canApprove && Boolean(bulkSite) && item.approvalStatus === 'PENDING',
+    }
+  )
+  const { rowSelection, onRowSelectionChange } = selection
+  useEffect(() => setBulkOpen(false), [selectionScopeKey])
   const columns = useMemo<ColumnDef<AttendanceClassification>[]>(
     () => [
       ...(canApprove && bulkSite
@@ -500,7 +501,7 @@ function ClassificationTable({
     onGlobalFilterChange: url.onGlobalFilterChange,
     onColumnFiltersChange: url.onColumnFiltersChange,
     onPaginationChange: url.onPaginationChange,
-    onRowSelectionChange: setRowSelection,
+    onRowSelectionChange,
     enableRowSelection: (row) =>
       canApprove &&
       Boolean(bulkSite) &&
@@ -554,6 +555,7 @@ function ClassificationTable({
       {bulkSite && (
         <DataTableBulkActions
           table={table}
+          selectedCount={selection.selectedItems.length}
           entityName='klasifikasi'
           entityNamePlural='klasifikasi'
         >
@@ -679,9 +681,7 @@ function ClassificationTable({
           open={bulkOpen}
           onOpenChange={setBulkOpen}
           site={bulkSite}
-          items={table
-            .getFilteredSelectedRowModel()
-            .rows.map((row) => row.original)}
+          items={selection.selectedItems}
           onFinished={() => table.resetRowSelection()}
         />
       )}
@@ -1681,7 +1681,7 @@ function paginationSummary(page: number, pageSize: number, total: number) {
 }
 
 function tableSelectedCount<T>(table: TanStackTable<T>) {
-  return table.getFilteredSelectedRowModel().rows.length
+  return Object.values(table.getState().rowSelection).filter(Boolean).length
 }
 
 function siteLabel(site: AttendanceSiteCode) {

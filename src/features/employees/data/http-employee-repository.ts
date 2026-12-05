@@ -58,17 +58,19 @@ const idCardParams = (input: EmployeeIdCardListParams) => ({
   employeeStatus: input.employeeStatus?.join(','),
 })
 export const httpEmployeeRepository: EmployeeRepository = {
-  async list(input) {
+  async list(input, signal) {
     return (
       await apiClient.get<PaginatedResult<Employee>>('/employees', {
         params: params(input),
+        signal,
       })
     ).data
   },
-  async summary(input) {
+  async summary(input, signal) {
     return (
       await apiClient.get<EmployeeKpiSummary>('/employees/summary', {
         params: params(input),
+        signal,
       })
     ).data
   },
@@ -421,10 +423,11 @@ export const importEmployees = async (items: unknown[]) =>
     }>('/employees/import', { items })
   ).data
 
-export const getEmployeeOnboardingReadiness = async () =>
+export const getEmployeeOnboardingReadiness = async (signal?: AbortSignal) =>
   (
     await apiClient.get<EmployeeOnboardingReadiness>(
-      '/employees/onboarding-readiness'
+      '/employees/onboarding-readiness',
+      { signal }
     )
   ).data
 

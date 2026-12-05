@@ -292,7 +292,17 @@ export function useProductionCommand() {
       path: string
       body: unknown
     }) => apiClient.request({ method, url: path, data: body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.all }),
+    onSuccess: (_response, { path }) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.all }),
+        ...(path.startsWith('/production-structure/')
+          ? [
+              queryClient.invalidateQueries({
+                queryKey: ['employees', 'onboarding-readiness'],
+              }),
+            ]
+          : []),
+      ]),
   })
 }
 
@@ -315,7 +325,12 @@ export function useCreateProductionAssignmentsBatch() {
         }>('/production-structure/assignments/batch', input)
       ).data,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: keys.all })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.all }),
+        queryClient.invalidateQueries({
+          queryKey: ['employees', 'onboarding-readiness'],
+        }),
+      ])
     },
   })
 }
@@ -880,7 +895,16 @@ function useProductionFoundationAction<TInput extends object, TResult>(
   return useMutation({
     mutationFn: async (input: TInput) =>
       (await apiClient.post<TResult>(path, input)).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.all }),
+    onSuccess: () => {
+      // These previews are read-only; do not reload production or onboarding.
+      if (path.endsWith('-preview')) return
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.all }),
+        queryClient.invalidateQueries({
+          queryKey: ['employees', 'onboarding-readiness'],
+        }),
+      ])
+    },
   })
 }
 

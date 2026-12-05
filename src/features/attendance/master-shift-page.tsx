@@ -181,7 +181,7 @@ export function MasterShiftPage({
       })
       readiness = await queryClient.fetchQuery({
         queryKey: employeeKeys.onboardingReadiness(),
-        queryFn: getEmployeeOnboardingReadiness,
+        queryFn: ({ signal }) => getEmployeeOnboardingReadiness(signal),
       })
     } catch {
       toast.warning(
@@ -392,7 +392,7 @@ export function MasterShiftPage({
               })
               readiness = await queryClient.fetchQuery({
                 queryKey: employeeKeys.onboardingReadiness(),
-                queryFn: getEmployeeOnboardingReadiness,
+                queryFn: ({ signal }) => getEmployeeOnboardingReadiness(signal),
               })
             } catch {
               toast.warning(

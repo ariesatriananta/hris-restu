@@ -7,7 +7,6 @@ import {
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
-  type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table'
 import {
@@ -27,6 +26,7 @@ import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { currentListReturnTo } from '@/lib/list-return-to'
 import { cn } from '@/lib/utils'
+import { usePersistentRowSelection } from '@/hooks/use-persistent-row-selection'
 import { useTableUrlState, type NavigateFn } from '@/hooks/use-table-url-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -115,7 +115,9 @@ export function RecordsTable({
   const returnTo = currentListReturnTo()
   const routerNavigate = useNavigate()
   const [sorting, setSorting] = useState<SortingState>([])
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const selection = usePersistentRowSelection(data.items, (row) => row.uid)
+  const { rowSelection } = selection
+  const selectedRows = selection.selectedItems.map((original) => ({ original }))
   const [previewContract, setPreviewContract] = useState<EmployeeContract>()
   const [isBulkPrintPending, setBulkPrintPending] = useState(false)
   const [statusChangeContracts, setStatusChangeContracts] =
@@ -465,7 +467,7 @@ export function RecordsTable({
     enableRowSelection: prefix === 'contract',
     getRowId: (row) => row.uid,
     onSortingChange: setSorting,
-    onRowSelectionChange: setRowSelection,
+    onRowSelectionChange: selection.onRowSelectionChange,
     onGlobalFilterChange: url.onGlobalFilterChange,
     onColumnFiltersChange: url.onColumnFiltersChange,
     onPaginationChange: url.onPaginationChange,
@@ -555,6 +557,7 @@ export function RecordsTable({
             table={table}
             entityName='kontrak'
             entityNamePlural='kontrak'
+            selectedCount={selectedRows.length}
           >
             <Button
               variant='outline'
@@ -562,7 +565,6 @@ export function RecordsTable({
               className='h-8'
               disabled={isBulkPrintPending}
               onClick={async () => {
-                const selectedRows = table.getFilteredSelectedRowModel().rows
                 const contractUids = selectedRows
                   .filter((row) => !row.original.contract?.isMissingContract)
                   .map((row) => row.original.uid)
@@ -613,7 +615,6 @@ export function RecordsTable({
               size='sm'
               className='h-8'
               onClick={() => {
-                const selectedRows = table.getFilteredSelectedRowModel().rows
                 if (!selectedRows.length) return
                 if (selectedRows.length > 50) {
                   toast.error('Perpanjangan maksimal 50 kontrak sekali proses.')
@@ -652,7 +653,6 @@ export function RecordsTable({
               size='sm'
               className='h-8'
               onClick={() => {
-                const selectedRows = table.getFilteredSelectedRowModel().rows
                 const employeeUids = [
                   ...new Set(
                     selectedRows.map((row) => row.original.employeeUid)
@@ -679,7 +679,7 @@ export function RecordsTable({
               size='sm'
               className='h-8 text-destructive'
               onClick={() => {
-                const rows = table.getFilteredSelectedRowModel().rows
+                const rows = selectedRows
                 if (!rows.length) return
                 if (rows.length > 50)
                   return toast.error(

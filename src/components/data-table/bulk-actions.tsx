@@ -15,6 +15,7 @@ type DataTableBulkActionsProps<TData> = {
   table: Table<TData>
   entityName: string
   entityNamePlural?: string
+  selectedCount?: number
   children: React.ReactNode
 }
 
@@ -33,9 +34,10 @@ export function DataTableBulkActions<TData>({
   entityName,
   entityNamePlural,
   children,
+  selectedCount: totalSelectedCount,
 }: DataTableBulkActionsProps<TData>): React.ReactNode | null {
   const selectedRows = table.getFilteredSelectedRowModel().rows
-  const selectedCount = selectedRows.length
+  const selectedCount = totalSelectedCount ?? selectedRows.length
   const selectedEntityName =
     selectedCount > 1 ? (entityNamePlural ?? `${entityName}s`) : entityName
   const toolbarRef = useRef<HTMLDivElement>(null)
@@ -196,9 +198,7 @@ export function DataTableBulkActions<TData>({
             >
               {selectedCount}
             </Badge>{' '}
-            <span className='hidden sm:inline'>
-              {selectedEntityName}
-            </span>{' '}
+            <span className='hidden sm:inline'>{selectedEntityName}</span>{' '}
             selected
           </div>
 

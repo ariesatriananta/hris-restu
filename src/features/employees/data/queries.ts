@@ -141,7 +141,8 @@ export const useEmployeeList = (
   useQuery(
     queryOptions({
       queryKey: employeeKeys.list(params),
-      queryFn: () => httpEmployeeRepository.list(params),
+      queryFn: ({ signal }) => httpEmployeeRepository.list(params, signal),
+      staleTime: 30_000,
       placeholderData: options?.keepPreviousData ? keepPreviousData : undefined,
     })
   )
@@ -151,9 +152,10 @@ export const useEmployeeKpiSummary = (
   useQuery(
     queryOptions({
       queryKey: employeeKeys.summary(params),
-      queryFn: (): Promise<EmployeeKpiSummary> =>
-        httpEmployeeRepository.summary(params),
-      staleTime: 30 * 1000,
+      queryFn: ({ signal }): Promise<EmployeeKpiSummary> =>
+        httpEmployeeRepository.summary(params, signal),
+      staleTime: 60_000,
+      refetchOnWindowFocus: true,
     })
   )
 
@@ -161,9 +163,10 @@ export const useEmployeeOnboardingReadiness = () =>
   useQuery(
     queryOptions({
       queryKey: employeeKeys.onboardingReadiness(),
-      queryFn: (): Promise<EmployeeOnboardingReadiness> =>
-        getEmployeeOnboardingReadiness(),
-      staleTime: 15 * 1000,
+      queryFn: ({ signal }): Promise<EmployeeOnboardingReadiness> =>
+        getEmployeeOnboardingReadiness(signal),
+      staleTime: 60_000,
+      refetchOnWindowFocus: true,
     })
   )
 export const useEmployee = (uid: string) =>
@@ -315,7 +318,11 @@ export const useScheduledStatusChangeList = (
     })
   )
 function invalidate(queryClient: ReturnType<typeof useQueryClient>) {
-  return queryClient.invalidateQueries({ queryKey: employeeKeys.all })
+  return queryClient.invalidateQueries({
+    queryKey: employeeKeys.all,
+    // Reference lookups do not change when employees/contracts are saved.
+    predicate: (query) => query.queryKey[1] !== 'lookups',
+  })
 }
 export function useSaveEmployee() {
   const queryClient = useQueryClient()
@@ -594,6 +601,18 @@ export function useSaveDocument() {
       uid?: string
       idempotencyKey?: string
     }) => httpEmployeeRepository.saveDocument(input, uid, idempotencyKey),
-    onSuccess: () => invalidate(queryClient),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: employeeKeys.all,
+        predicate: (query) =>
+          [
+            'document',
+            'documents',
+            'document-list',
+            'detail',
+            'list',
+            'id-cards',
+          ].includes(String(query.queryKey[1])),
+      }),
   })
 }

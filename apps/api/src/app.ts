@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser'
 import cors from 'cors'
 import express from 'express'
 import { env } from './config.js'
+import { createEndpointMetrics } from './middleware/endpoint-metrics.js'
 import { errorHandler } from './lib/errors.js'
 import { registerProductionFrontend } from './lib/production-frontend.js'
 import { attendanceRateRouter } from './routes/attendance-rate.js'
@@ -37,6 +38,9 @@ if (env.NODE_ENV === 'production' && env.TRUST_PROXY) app.set('trust proxy', 1)
 app.use(cors({ origin: env.FRONTEND_ORIGIN, credentials: true }))
 app.use(express.json({ limit: '5mb' }))
 app.use(cookieParser())
+if (env.NODE_ENV === 'production' && env.API_PERFORMANCE_LOGGING) {
+  app.use('/api', createEndpointMetrics())
+}
 app.use('/api/health', healthRouter)
 // Hanya route ini yang publik. Endpoint pengelolaan Rekrutmen tetap akan
 // memakai autentikasi dan permission pada milestone internal berikutnya.

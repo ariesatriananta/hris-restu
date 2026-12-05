@@ -333,6 +333,8 @@ export function ShiftAssignmentDialog({
     () => new Set(initialEmployeeUids),
     [initialEmployeeUids]
   )
+  const initialSelectionKey = JSON.stringify([...initialEmployeeUidSet].sort())
+  const seededSelectionKey = useRef<string | undefined>(undefined)
   const [query, setQuery] = useState('')
   const [site, setSite] = useState<AttendanceSiteCode | ''>('')
   const [employeeType, setEmployeeType] = useState<
@@ -428,6 +430,8 @@ export function ShiftAssignmentDialog({
 
   useEffect(() => {
     if (!site || !initialEmployeeUids.length || candidates.isFetching) return
+    // Prefill once per incoming list; search/refetch must preserve manual choices.
+    if (seededSelectionKey.current === initialSelectionKey) return
     const matching = items.filter(
       (item) => item.site === site && initialEmployeeUidSet.has(item.uid)
     )
@@ -437,6 +441,7 @@ export function ShiftAssignmentDialog({
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
+      seededSelectionKey.current = initialSelectionKey
       setSelected(next)
       setEffectiveFrom((current) => (current < minimum ? minimum : current))
     })
@@ -446,6 +451,7 @@ export function ShiftAssignmentDialog({
   }, [
     candidates.isFetching,
     initialEmployeeUidSet,
+    initialSelectionKey,
     initialEmployeeUids.length,
     items,
     site,

@@ -125,6 +125,30 @@ describe('Atur/Ganti Shift backdate operasional', () => {
     mocks.holdPreview = false
   })
 
+  it('pencarian dan refetch tidak memilih ulang kandidat bawaan yang sudah dibatalkan', async () => {
+    const screen = await render(
+      <ShiftAssignmentDialog
+        open
+        onOpenChange={() => {}}
+        shifts={[shift]}
+        initialEmployeeUids={employeeUids}
+      />
+    )
+    const candidate = screen.getByRole('checkbox', {
+      name: 'Pilih Karyawan Uji',
+      exact: true,
+    })
+    await expect.element(candidate).toBeChecked()
+    await candidate.click()
+    await screen.getByPlaceholder('Nama atau nomor...').fill('Uji')
+    // A query response replaces item identities, as React Query does after refetch.
+    const previousItems = candidates.data.items
+    candidates.data.items = previousItems.map((item) => ({ ...item }))
+    await screen.getByPlaceholder('Nama atau nomor...').fill('Karyawan')
+    await expect.element(candidate).not.toBeChecked()
+    candidates.data.items = previousItems
+  })
+
   it('hasil preview lama tidak bisa diterapkan selama preview ulang masih berjalan', async () => {
     const screen = await render(
       <ShiftAssignmentDialog

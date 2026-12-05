@@ -635,9 +635,13 @@ export interface PaginatedResult<T> {
   pageSize: number
 }
 export interface EmployeeRepository {
-  list(params: EmployeeListParams): Promise<PaginatedResult<Employee>>
+  list(
+    params: EmployeeListParams,
+    signal?: AbortSignal
+  ): Promise<PaginatedResult<Employee>>
   summary(
-    params: Pick<EmployeeListParams, 'site' | 'employeeType'>
+    params: Pick<EmployeeListParams, 'site' | 'employeeType'>,
+    signal?: AbortSignal
   ): Promise<EmployeeKpiSummary>
   listIdCards(
     params: EmployeeIdCardListParams

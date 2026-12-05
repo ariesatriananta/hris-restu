@@ -4,8 +4,9 @@ Di **Data Karyawan**, centang karyawan yang ingin dipindahkan lalu klik
 **Copy ke Sistem Lama**. Buka spreadsheet lama dan tekan **Ctrl+V** pada sel
 pertama kolom **Timestamp** di baris kosong. Header tidak disalin.
 
-- Pilihan berlaku untuk halaman yang terlihat, maksimal 500 karyawan sesuai
-  ukuran halaman tabel. Ganti filter/halaman membersihkan pilihan.
+- Pilihan tetap tersimpan saat mengganti pencarian, filter, atau halaman. Aksi
+  copy mencakup seluruh pilihan tersebut, maksimal 500 karyawan sekali proses.
+  Gunakan tombol hapus pilihan pada toolbar untuk mulai memilih ulang.
 - Hasil berisi 17 kolom sesuai format client. Nama dan alamat dikapitalisasi;
   gender serta pendidikan dipetakan ke label sistem lama.
 - Timestamp adalah waktu copy dalam WIB; tanggal lahir memakai `dd/mm/yyyy`.

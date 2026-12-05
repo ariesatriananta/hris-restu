@@ -9,7 +9,6 @@ import {
   type ColumnDef,
   type ColumnFiltersState,
   type SortingState,
-  type RowSelectionState,
 } from '@tanstack/react-table'
 import {
   ArrowRightCircle,
@@ -21,6 +20,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
+import { usePersistentRowSelection } from '@/hooks/use-persistent-row-selection'
 import { useSiteScopeFilter } from '@/hooks/use-site-scope-filter'
 import { useTableUrlState, type NavigateFn } from '@/hooks/use-table-url-state'
 import { Badge } from '@/components/ui/badge'
@@ -111,7 +111,8 @@ export function EmployeesTable({
   onViewContract?: (employee: Employee) => void
 }) {
   const [sorting, setSorting] = useState<SortingState>([])
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const selection = usePersistentRowSelection(data.items, (row) => row.uid)
+  const { rowSelection } = selection
   const [isCopying, setCopying] = useState(false)
   const { effectiveSites } = useSiteScopeFilter(
     Array.isArray(search.site) ? search.site : undefined
@@ -255,15 +256,13 @@ export function EmployeesTable({
     manualPagination: true,
     getRowId: (row) => row.uid,
     enableRowSelection: true,
-    onRowSelectionChange: setRowSelection,
+    onRowSelectionChange: selection.onRowSelectionChange,
     manualFiltering: true,
     onSortingChange: setSorting,
     onGlobalFilterChange: (updater) => {
-      setRowSelection({})
       tableState.onGlobalFilterChange?.(updater)
     },
     onColumnFiltersChange: (updater) => {
-      setRowSelection({})
       let next =
         typeof updater === 'function' ? updater(columnFilters) : updater
       const previousSites = columnFilters.find((filter) => filter.id === 'site')
@@ -299,7 +298,6 @@ export function EmployeesTable({
       tableState.onColumnFiltersChange(next)
     },
     onPaginationChange: (updater) => {
-      setRowSelection({})
       tableState.onPaginationChange(updater)
     },
     getCoreRowModel: getCoreRowModel(),
@@ -314,20 +312,28 @@ export function EmployeesTable({
         searchDebounceMs={600}
         filters={productionFilters}
       />
-      <DataTableBulkActions table={table} entityName='karyawan'>
+      <DataTableBulkActions
+        table={table}
+        entityName='karyawan'
+        selectedCount={selection.selectedItems.length}
+      >
         <Button
           size='sm'
           variant='outline'
           disabled={isCopying || isFetching}
           onClick={async () => {
-            const selected = table.getSelectedRowModel().rows
+            const selected = selection.selectedItems
             if (!selected.length) return
+            if (selected.length > 500)
+              return toast.error(
+                'Copy ke Sistem Lama maksimal 500 karyawan sekali proses.'
+              )
             setCopying(true)
             try {
               const { data: result } = await apiClient.post<{
                 items: LegacyCopyEmployee[]
               }>('/employees/legacy-copy', {
-                employeeUids: selected.map((row) => row.original.uid),
+                employeeUids: selected.map((row) => row.uid),
               })
               await writeLegacyClipboard(legacyCopyRows(result.items))
               toast.success(

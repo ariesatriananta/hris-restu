@@ -84,7 +84,8 @@ export const useApplyShiftBackdate = () =>
           createdCount: number
           invalidatedFinalizationCount: number
         }>('/attendance/shift-assignments/backdate/apply', input)
-      ).data
+      ).data,
+    true
   )
 
 export const attendanceKeys = {
@@ -203,12 +204,23 @@ export const useShiftAssignmentCandidates = (
   })
 
 const useAttendanceMutation = <TInput, TResult = void>(
-  mutationFn: (input: TInput) => Promise<TResult>
+  mutationFn: (input: TInput) => Promise<TResult>,
+  affectsReadiness = false
 ) => {
   const client = useQueryClient()
   return useMutation({
     mutationFn,
-    onSuccess: () => client.invalidateQueries({ queryKey: attendanceKeys.all }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: attendanceKeys.all }),
+        ...(affectsReadiness
+          ? [
+              client.invalidateQueries({
+                queryKey: ['employees', 'onboarding-readiness'],
+              }),
+            ]
+          : []),
+      ]),
   })
 }
 
@@ -227,8 +239,10 @@ export const useDeleteShift = () =>
     httpAttendanceRepository.deleteShift(uid)
   )
 export const useCreateShiftAssignments = () =>
-  useAttendanceMutation((input: ShiftAssignmentBatchInput) =>
-    httpAttendanceRepository.createShiftAssignments(input)
+  useAttendanceMutation(
+    (input: ShiftAssignmentBatchInput) =>
+      httpAttendanceRepository.createShiftAssignments(input),
+    true
   )
 export const usePreviewShiftAssignmentPlan = () =>
   useMutation({
@@ -236,8 +250,10 @@ export const usePreviewShiftAssignmentPlan = () =>
       httpAttendanceRepository.previewShiftAssignmentPlan(input),
   })
 export const useApplyShiftAssignmentPlan = () =>
-  useAttendanceMutation((input: ShiftAssignmentPlanApplyInput) =>
-    httpAttendanceRepository.applyShiftAssignmentPlan(input)
+  useAttendanceMutation(
+    (input: ShiftAssignmentPlanApplyInput) =>
+      httpAttendanceRepository.applyShiftAssignmentPlan(input),
+    true
   )
 export const usePreviewHistoricalShiftAssignment = () =>
   useMutation({
@@ -245,8 +261,10 @@ export const usePreviewHistoricalShiftAssignment = () =>
       httpAttendanceRepository.previewHistoricalShiftAssignment(input),
   })
 export const useApplyHistoricalShiftAssignment = () =>
-  useAttendanceMutation((input: HistoricalShiftAssignmentApplyInput) =>
-    httpAttendanceRepository.applyHistoricalShiftAssignment(input)
+  useAttendanceMutation(
+    (input: HistoricalShiftAssignmentApplyInput) =>
+      httpAttendanceRepository.applyHistoricalShiftAssignment(input),
+    true
   )
 export const useDeleteShiftAssignment = () =>
   useAttendanceMutation(
@@ -254,7 +272,8 @@ export const useDeleteShiftAssignment = () =>
       httpAttendanceRepository.deleteShiftAssignment(request.uid, {
         reason: request.reason,
         confirmation: request.confirmation,
-      })
+      }),
+    true
   )
 
 export const useAttendanceDevices = (params: AttendanceDeviceListParams) =>
