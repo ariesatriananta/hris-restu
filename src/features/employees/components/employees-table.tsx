@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { isAxiosError } from 'axios'
 import { Link } from '@tanstack/react-router'
 import {
   flexRender,
@@ -8,19 +9,24 @@ import {
   type ColumnDef,
   type ColumnFiltersState,
   type SortingState,
+  type RowSelectionState,
 } from '@tanstack/react-table'
 import {
   ArrowRightCircle,
+  Copy,
   Eye,
   LoaderCircle,
   Pencil,
   Users,
 } from 'lucide-react'
+import { toast } from 'sonner'
+import { apiClient } from '@/lib/api-client'
 import { useSiteScopeFilter } from '@/hooks/use-site-scope-filter'
 import { useTableUrlState, type NavigateFn } from '@/hooks/use-table-url-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Table,
   TableBody,
@@ -29,13 +35,22 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { DataTablePagination, DataTableToolbar } from '@/components/data-table'
+import {
+  DataTableBulkActions,
+  DataTablePagination,
+  DataTableToolbar,
+} from '@/components/data-table'
 import type { EmployeeLookups } from '../data/queries'
 import type {
   Employee,
   EmployeeOnboardingReadinessItem,
   PaginatedResult,
 } from '../domain'
+import {
+  legacyCopyRows,
+  writeLegacyClipboard,
+  type LegacyCopyEmployee,
+} from '../legacy-copy'
 import {
   employeeStatusBadgeClassName,
   employeeStatusBadgeVariant,
@@ -96,6 +111,8 @@ export function EmployeesTable({
   onViewContract?: (employee: Employee) => void
 }) {
   const [sorting, setSorting] = useState<SortingState>([])
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const [isCopying, setCopying] = useState(false)
   const { effectiveSites } = useSiteScopeFilter(
     Array.isArray(search.site) ? search.site : undefined
   )
@@ -132,6 +149,30 @@ export function EmployeesTable({
   ]
   const tableColumns = useMemo<ColumnDef<Employee>[]>(
     () => [
+      {
+        id: 'select',
+        header: ({ table }) => (
+          <Checkbox
+            aria-label='Pilih semua karyawan di halaman ini'
+            checked={
+              table.getIsAllPageRowsSelected() ||
+              (table.getIsSomePageRowsSelected() && 'indeterminate')
+            }
+            onCheckedChange={(value) =>
+              table.toggleAllPageRowsSelected(Boolean(value))
+            }
+          />
+        ),
+        cell: ({ row }) => (
+          <Checkbox
+            aria-label={`Pilih ${row.original.fullName}`}
+            checked={row.getIsSelected()}
+            onCheckedChange={(value) => row.toggleSelected(Boolean(value))}
+          />
+        ),
+        enableSorting: false,
+        enableHiding: false,
+      },
       ...columns,
       {
         id: 'productionModule',
@@ -205,16 +246,24 @@ export function EmployeesTable({
     },
     state: {
       sorting,
+      rowSelection,
       globalFilter: tableState.globalFilter,
       columnFilters,
       pagination: tableState.pagination,
     },
     pageCount: Math.max(1, Math.ceil(data.total / data.pageSize)),
     manualPagination: true,
+    getRowId: (row) => row.uid,
+    enableRowSelection: true,
+    onRowSelectionChange: setRowSelection,
     manualFiltering: true,
     onSortingChange: setSorting,
-    onGlobalFilterChange: tableState.onGlobalFilterChange,
+    onGlobalFilterChange: (updater) => {
+      setRowSelection({})
+      tableState.onGlobalFilterChange?.(updater)
+    },
     onColumnFiltersChange: (updater) => {
+      setRowSelection({})
       let next =
         typeof updater === 'function' ? updater(columnFilters) : updater
       const previousSites = columnFilters.find((filter) => filter.id === 'site')
@@ -249,7 +298,10 @@ export function EmployeesTable({
       }
       tableState.onColumnFiltersChange(next)
     },
-    onPaginationChange: tableState.onPaginationChange,
+    onPaginationChange: (updater) => {
+      setRowSelection({})
+      tableState.onPaginationChange(updater)
+    },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   })
@@ -262,6 +314,41 @@ export function EmployeesTable({
         searchDebounceMs={600}
         filters={productionFilters}
       />
+      <DataTableBulkActions table={table} entityName='karyawan'>
+        <Button
+          size='sm'
+          variant='outline'
+          disabled={isCopying || isFetching}
+          onClick={async () => {
+            const selected = table.getSelectedRowModel().rows
+            if (!selected.length) return
+            setCopying(true)
+            try {
+              const { data: result } = await apiClient.post<{
+                items: LegacyCopyEmployee[]
+              }>('/employees/legacy-copy', {
+                employeeUids: selected.map((row) => row.original.uid),
+              })
+              await writeLegacyClipboard(legacyCopyRows(result.items))
+              toast.success(
+                `${result.items.length} karyawan disalin. Tempel mulai kolom Timestamp, tanpa header.`
+              )
+            } catch (error) {
+              toast.error(
+                isAxiosError<{ message?: string }>(error)
+                  ? (error.response?.data?.message ??
+                      'Data belum tersalin. Coba muat ulang pilihan karyawan.')
+                  : 'Data belum tersalin. Pastikan izin clipboard diizinkan lalu coba lagi.'
+              )
+            } finally {
+              setCopying(false)
+            }
+          }}
+        >
+          {isCopying ? <LoaderCircle className='animate-spin' /> : <Copy />}{' '}
+          Copy ke Sistem Lama
+        </Button>
+      </DataTableBulkActions>
       {isFetching && (
         <div
           role='status'
@@ -315,6 +402,17 @@ export function EmployeesTable({
             {data.items.map((employee) => (
               <Card key={employee.uid}>
                 <CardContent className='p-4'>
+                  <label className='mb-2 flex items-center gap-2 text-xs'>
+                    <Checkbox
+                      checked={Boolean(rowSelection[employee.uid])}
+                      onCheckedChange={(value) =>
+                        table
+                          .getRow(employee.uid)
+                          .toggleSelected(Boolean(value))
+                      }
+                    />
+                    Pilih {employee.fullName}
+                  </label>
                   <div className='flex justify-between gap-3'>
                     <div>
                       <Link

@@ -21,6 +21,7 @@ import {
   Printer,
   RefreshCcw,
   ScrollText,
+  UserRoundX,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
@@ -59,6 +60,7 @@ import {
   contractStatusBadgeVariant,
   statusLabel,
 } from '../utils'
+import { BatchContractStatusDialog } from './batch-contract-status-dialog'
 import { ContractDeleteAction } from './contract-delete-action'
 import { ContractLifecycleActionButtons } from './contract-lifecycle-action-buttons'
 
@@ -116,6 +118,8 @@ export function RecordsTable({
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
   const [previewContract, setPreviewContract] = useState<EmployeeContract>()
   const [isBulkPrintPending, setBulkPrintPending] = useState(false)
+  const [statusChangeContracts, setStatusChangeContracts] =
+    useState<EmployeeContract[]>()
   const url = useTableUrlState({
     search,
     navigate,
@@ -670,6 +674,47 @@ export function RecordsTable({
             >
               <ScrollText /> Create Multiple Kontrak
             </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-8 text-destructive'
+              onClick={() => {
+                const rows = table.getFilteredSelectedRowModel().rows
+                if (!rows.length) return
+                if (rows.length > 50)
+                  return toast.error(
+                    'Resign/PHK multiple maksimal 50 karyawan.'
+                  )
+                if (
+                  rows.some(
+                    (row) =>
+                      !row.original.contract ||
+                      row.original.contract.isMissingContract ||
+                      !['ACTIVE', 'EXPIRED'].includes(
+                        row.original.contract.status
+                      )
+                  )
+                )
+                  return toast.error(
+                    'Pilih kontrak Aktif atau Berakhir untuk resign/PHK.'
+                  )
+                if (
+                  new Set(rows.map((row) => row.original.employeeUid)).size !==
+                  rows.length
+                )
+                  return toast.error(
+                    'Pilih hanya satu kontrak sumber untuk setiap karyawan.'
+                  )
+                setStatusChangeContracts(
+                  rows.map((row) => ({
+                    ...row.original.contract!,
+                    employeeName: row.original.employee,
+                  }))
+                )
+              }}
+            >
+              <UserRoundX /> Resign / PHK Multiple
+            </Button>
           </DataTableBulkActions>
         )}
         {isPending ? (
@@ -758,6 +803,13 @@ export function RecordsTable({
           </>
         )}
       </div>
+      {statusChangeContracts && (
+        <BatchContractStatusDialog
+          contracts={statusChangeContracts}
+          onClose={() => setStatusChangeContracts(undefined)}
+          onSaved={() => table.resetRowSelection()}
+        />
+      )}
       {prefix === 'contract' && (
         <ContractFilePreviewDialog
           contract={previewContract}

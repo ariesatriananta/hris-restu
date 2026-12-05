@@ -1158,9 +1158,25 @@ export async function closeExpiredContractEmployeeStatus(
   auth: AuthContext
 ) {
   const conn = await pool.getConnection()
-  const today = businessDate()
   try {
     await conn.beginTransaction()
+    const result = await closeExpiredContractEmployeeStatusOnConnection(conn, contractUid, action, input, auth)
+    await conn.commit()
+    return result
+  } catch (error) {
+    await conn.rollback()
+    throw error
+  } finally { conn.release() }
+}
+
+export async function closeExpiredContractEmployeeStatusOnConnection(
+  conn: PoolConnection,
+  contractUid: string,
+  action: 'close_expired_terminate' | 'close_expired_resign',
+  input: { effectiveDate?: string; reason?: string },
+  auth: AuthContext
+) {
+  const today = businessDate()
     const [rows] = await conn.query<RowDataPacket[]>(
       `SELECT c.id,c.uid,c.employee_id,
               DATE_FORMAT(c.start_date,'%Y-%m-%d') start_date,
@@ -1257,14 +1273,7 @@ export async function closeExpiredContractEmployeeStatus(
       contractUid: contract.uid,
       description: `Kontrak tetap Expired; status karyawan diubah menjadi ${nextStatus} pada ${effectiveDate}.`,
     })
-    await conn.commit()
     return { uid: contractUid, status: 'EXPIRED', employeeStatus: nextStatus }
-  } catch (error) {
-    await conn.rollback()
-    throw error
-  } finally {
-    conn.release()
-  }
 }
 
 export async function cancelActiveContractActivation(

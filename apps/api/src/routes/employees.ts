@@ -1,3 +1,5 @@
+import { batchContractStatusChange, batchContractStatusChangeInput, scheduleContractStatusChangeOnConnection } from '../lib/batch-contract-status-change.js'
+import { employeeLegacyCopyRouter } from './employee-legacy-copy.js'
 import { z } from 'zod'
 import { Router, type Request } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
@@ -1400,6 +1402,7 @@ const scheduledMutationSelect = `SELECT sm.uid,sm.status,sm.change_type changeTy
 
 export const employeesRouter = Router()
 employeesRouter.use(authenticate)
+employeesRouter.use(employeeLegacyCopyRouter)
 employeesRouter.use(employeeIdCardsRouter)
 employeesRouter.use(employeeSummaryRouter)
 
@@ -4127,107 +4130,31 @@ employeesRouter.post(
   async (req, res, next) => {
     try {
       const input = scheduledStatusChangeInput.parse(req.body)
-      const auth = res.locals.auth as AuthContext
-      const today = businessDate()
-      if (input.effectiveDate <= today)
-        throw new ApiError(
-          422,
-          'Status kerja terjadwal harus memakai tanggal setelah hari ini.'
-        )
-      const uid = randomUUID()
-      const contractUid = routeParam(req.params.contractUid)
       const conn = await pool.getConnection()
       try {
         await conn.beginTransaction()
-        const [rows] = await conn.query<RowDataPacket[]>(
-          `SELECT c.id,c.uid,c.employee_id,c.start_date,DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,c.status,e.employee_status_id,es.code employeeStatus,e.current_site_id siteId,s.code site FROM employee_contracts c JOIN employees e ON e.id=c.employee_id JOIN employee_statuses es ON es.id=e.employee_status_id JOIN sites s ON s.id=e.current_site_id WHERE c.uid=? FOR UPDATE`,
-          [contractUid]
-        )
-        const contract = rows[0]
-        if (!contract) throw new ApiError(404, 'Kontrak tidak ditemukan.')
-        enforceSite(auth, contract.site)
-        if (
-          contract.status !== 'ACTIVE' ||
-          contract.employeeStatus !== 'ACTIVE'
-        )
-          throw new ApiError(
-            422,
-            'Jadwal hanya dapat dibuat dari kontrak Aktif milik karyawan Aktif.'
-          )
-        assertScheduledStatusWithinContract(
-          input.effectiveDate,
-          contract.endDate
-        )
-        const [newer] = await conn.query<RowDataPacket[]>(
-          'SELECT id FROM employee_contracts WHERE employee_id=? AND status<>\'CANCELLED\' AND (start_date>? OR (start_date=? AND id>?)) LIMIT 1 FOR UPDATE',
-          [
-            contract.employee_id,
-            contract.start_date,
-            contract.start_date,
-            contract.id,
-          ]
-        )
-        if (newer[0])
-          throw new ApiError(
-            409,
-            'Jadwal hanya dapat dibuat dari kontrak terakhir karyawan.'
-          )
-        const [openStatus] = await conn.query<RowDataPacket[]>(
-          "SELECT id FROM scheduled_employee_status_changes WHERE employee_id=? AND status IN ('SCHEDULED','FAILED') FOR UPDATE",
-          [contract.employee_id]
-        )
-        if (openStatus[0])
-          throw new ApiError(
-            409,
-            'Karyawan sudah memiliki status kerja terjadwal yang belum diselesaikan.'
-          )
-        const [openMutation] = await conn.query<RowDataPacket[]>(
-          "SELECT id FROM scheduled_employee_mutations WHERE employee_id=? AND status IN ('SCHEDULED','FAILED') FOR UPDATE",
-          [contract.employee_id]
-        )
-        if (openMutation[0])
-          throw new ApiError(
-            409,
-            'Karyawan masih memiliki mutasi terjadwal yang belum diselesaikan.'
-          )
-          await conn.execute(
-          `INSERT INTO scheduled_employee_status_changes(uid,employee_id,contract_id,action,effective_date,reason,status,created_by,updated_by) VALUES(?,?,?,?,?,?,'SCHEDULED',?,?)`,
-            [
-            uid,
-            contract.employee_id,
-            contract.id,
-            input.action,
-            input.effectiveDate,
-            input.reason,
-              auth.id,
-              auth.id,
-            ]
-          )
-          await writeAudit(
-            {
-              auth,
-              request: req,
-            siteId: contract.siteId,
-              action: 'CREATE',
-            table: 'scheduled_employee_status_changes',
-            recordUid: uid,
-            description: `Menjadwalkan ${input.action} pada ${input.effectiveDate}.`,
-            },
-            conn
-          )
-      await conn.commit()
-    } catch (error) {
-      await conn.rollback()
-      throw error
-    } finally {
-      conn.release()
-    }
-      res.status(201).json({ uid })
-  } catch (error) {
-    next(error)
-  }
+        const uid = await scheduleContractStatusChangeOnConnection(conn,
+          { ...input, contractUid: routeParam(req.params.contractUid) }, res.locals.auth, req)
+        await conn.commit()
+        res.status(201).json({ uid })
+      } catch (error) { await conn.rollback(); throw error }
+      finally { conn.release() }
+    } catch (error) { next(error) }
   }
 )
+
+for (const preview of [true, false]) {
+  employeesRouter.post(
+    preview ? '/contracts/batch/status-change-preview' : '/contracts/batch/status-change',
+    requirePermission('employees.manage'),
+    async (req, res, next) => {
+      try {
+        const input = batchContractStatusChangeInput.parse(req.body)
+        res.json(await batchContractStatusChange(input.items, res.locals.auth, preview))
+      } catch (error) { next(error) }
+    }
+  )
+}
 
 employeesRouter.patch(
   '/scheduled-status-changes/:scheduledUid',

@@ -981,3 +981,10 @@ jumlah hari Alpha/Izin`. Kalkulasi dibulatkan `HALF_UP` ke Rp1 per komponen
 - Kategori memakai histori modul; brand yang diisi wajib memiliki histori kategori sesuai modul/site. Transaksi tanpa brand memakai histori modul. Histori hilang/ambigu atau konflik snapshot menandai data belum lengkap, bukan memakai master terkini sebagai fallback.
 - Estimasi per kategori = hadir Training x AVG Training + hadir Borong x AVG Borong, dibagi 9.600 PCS/box Linting atau 800 PCS/box Packing, masing-masing memakai AVG pekerjaannya sendiri. Rumus sementara ini mengestimasi kapasitas, bukan hasil aktual atau upah.
 - Sumber AVG tidak tersedia/incomplete mengembalikan null; kapasitas nol hanya jika memang tidak ada orang hadir yang perlu dihitung. Perhitungan presisi dibulatkan di batas respons, bukan dari AVG tampilan. Kontrak, peringatan dan panduan rekonsiliasi: [ATTENDANCE_RATE.md](ATTENDANCE_RATE.md).
+
+### Resign / PHK Multiple (5 Desember 2026)
+
+- Halaman Kontrak menyediakan batch maksimal 50 karyawan, satu kontrak terakhir per karyawan, dengan aksi/tanggal/alasan per baris dan preview wajib.
+- Penyimpanan batch atomik dan memeriksa ulang seluruh baris. Tanggal hari ini mengikuti lifecycle individual; tanggal mendatang mengikuti jadwal perubahan status dan cron yang sudah ada. Kontrak EXPIRED hanya melalui penutupan hari ini bagi karyawan ACTIVE.
+- Resign menghasilkan RESIGNED; PHK/terminasi menghasilkan INACTIVE. Jadwal mutasi/status terbuka harus diselesaikan terlebih dahulu. Hak akses employees.manage dan scope site tetap berlaku.
+- Panduan operasional dan batasan: [BATCH_EMPLOYEE_EXIT.md](BATCH_EMPLOYEE_EXIT.md).
