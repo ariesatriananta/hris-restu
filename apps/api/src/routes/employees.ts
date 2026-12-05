@@ -3,6 +3,13 @@ import { Router, type Request } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
 import type { PoolConnection } from 'mysql2/promise'
 import { randomUUID } from 'node:crypto'
+import { retryScheduledMutation } from '../lib/scheduled-mutations.js'
+import {
+  assertTypeChangeContractBoundary,
+  resolveScheduledTrainingTransition,
+  assertNoLinkedTransitionContract,
+  transitionMetadata,
+} from '../lib/scheduled-training-transition.js'
 import { employeeJoinDateIssue } from '../lib/employee-join-dates.js'
 import { googleDriveDocument } from '../lib/google-drive-document.js'
 import { contractNotesForDisplay } from '../lib/contract-notes.js'
@@ -905,7 +912,8 @@ async function employeeAccess(uid: string, auth: AuthContext) {
   return rows[0]
 }
 function sameValue(left?: string | null, right?: string | null) {
-  return (left ?? null) === (right ?? null)
+  // Optional form text is empty while the same absent value is NULL in SQL.
+  return (left || null) === (right || null)
 }
 function validateMutationChange(
   input: z.infer<typeof mutationInput>,
@@ -1261,8 +1269,8 @@ async function deleteEmployeeAdministrativeData(
   return { deletedRecords, unlinkedRecords }
 }
 
-function assertContractPrintEligible(employeeType: string, contractType: string) {
-  if (employeeType !== 'BORONGAN' || contractType !== 'PKWT') {
+function assertContractPrintEligible(employeeType: string, contractType: string, termsJson?: unknown) {
+  if ((employeeType !== 'BORONGAN' && !transitionMetadata(termsJson)) || contractType !== 'PKWT') {
     throw new ApiError(422, 'Cetak template tahap ini hanya tersedia untuk karyawan Borongan dengan kontrak PKWT.')
   }
 }
@@ -1302,7 +1310,7 @@ async function ensureContractPrintSnapshot(
   const c = rows[0]
   if (!c) throw new ApiError(404, 'Kontrak tidak ditemukan.')
   enforceSite(auth, c.currentSite)
-  assertContractPrintEligible(c.employeeType, c.contractType)
+  assertContractPrintEligible(c.employeeType, c.contractType, c.termsJson)
   const terms =
     typeof c.termsJson === 'string'
       ? JSON.parse(c.termsJson || '{}')
@@ -1314,7 +1322,18 @@ async function ensureContractPrintSnapshot(
       422,
       `NIK dan alamat karyawan wajib tersedia sebelum kontrak ${c.contractNumber} dicetak.`
     )
-  const [history] = await conn.query<RowDataPacket[]>(
+  const projected = c.employeeType === 'TRAINING' && transitionMetadata(c.termsJson)
+    ? await resolveScheduledTrainingTransition(conn, Number(c.employeeId), String(c.startDate))
+    : undefined
+  const [history] = projected ? await conn.query<RowDataPacket[]>(
+    `SELECT s.id siteId,s.name siteName,p.name positionName,pm.name productionModuleName,
+      ps.code productionSectionCode,ps.name productionSectionName
+      FROM sites s LEFT JOIN positions p ON p.id=?
+      LEFT JOIN production_module_sections pms ON pms.id=?
+      LEFT JOIN production_modules pm ON pm.id=pms.production_module_id
+      LEFT JOIN production_sections ps ON ps.id=pms.production_section_id WHERE s.id=?`,
+    [projected.positionId, projected.productionModuleSectionId, projected.siteId]
+  ) : await conn.query<RowDataPacket[]>(
     `SELECT s.id siteId,s.name siteName,p.name positionName,pm.name productionModuleName,ps.code productionSectionCode,ps.name productionSectionName FROM employee_employment_histories h JOIN sites s ON s.id=h.site_id LEFT JOIN positions p ON p.id=h.position_id LEFT JOIN production_module_sections pms ON pms.id=h.production_module_section_id LEFT JOIN production_modules pm ON pm.id=pms.production_module_id LEFT JOIN production_sections ps ON ps.id=pms.production_section_id WHERE h.employee_id=? AND h.effective_from<=? AND (h.effective_to IS NULL OR h.effective_to>=?) ORDER BY h.effective_from DESC,h.id DESC LIMIT 1`,
     [c.employeeId, c.startDate, c.startDate]
   )
@@ -1377,7 +1396,7 @@ async function ensureContractPrintSnapshot(
   return snapshot
 }
 
-const scheduledMutationSelect = `SELECT sm.uid,sm.status,sm.change_type changeType,DATE_FORMAT(sm.effective_from,'%Y-%m-%d') effectiveFrom,sm.reference_number referenceNumber,sm.reason,sm.notes,sm.failure_reason failureReason,DATE_FORMAT(sm.applied_at,'%Y-%m-%dT%H:%i:%s') appliedAt,e.uid employeeUid,e.employee_number employeeNumber,e.full_name employeeName,sourceSite.code sourceSite,targetSite.code site,targetDepartment.name department,targetPosition.name position,targetWorkGroup.name workGroup,targetType.code employeeType,targetMapping.uid productionModuleSectionUid,targetModule.uid productionModuleUid,targetModule.name productionModule,targetSection.uid productionSectionUid,targetSection.name productionSection FROM scheduled_employee_mutations sm JOIN employees e ON e.id=sm.employee_id JOIN sites sourceSite ON sourceSite.id=e.current_site_id JOIN sites targetSite ON targetSite.id=sm.target_site_id LEFT JOIN departments targetDepartment ON targetDepartment.id=sm.target_department_id LEFT JOIN positions targetPosition ON targetPosition.id=sm.target_position_id LEFT JOIN work_groups targetWorkGroup ON targetWorkGroup.id=sm.target_work_group_id JOIN employee_types targetType ON targetType.id=sm.target_employee_type_id LEFT JOIN production_module_sections targetMapping ON targetMapping.id=sm.target_production_module_section_id LEFT JOIN production_modules targetModule ON targetModule.id=targetMapping.production_module_id LEFT JOIN production_sections targetSection ON targetSection.id=targetMapping.production_section_id`
+const scheduledMutationSelect = `SELECT sm.uid,sm.status,sm.change_type changeType,DATE_FORMAT(sm.effective_from,'%Y-%m-%d') effectiveFrom,sm.reference_number referenceNumber,sm.reason,sm.notes,sm.failure_reason failureReason,DATE_FORMAT(sm.applied_at,'%Y-%m-%dT%H:%i:%s') appliedAt,e.uid employeeUid,e.employee_number employeeNumber,e.full_name employeeName,sourceSite.code sourceSite,targetSite.code site,targetDepartment.name department,targetPosition.name position,targetWorkGroup.name workGroup,targetType.code employeeType,sourceType.code sourceEmployeeType,targetMapping.uid productionModuleSectionUid,targetModule.uid productionModuleUid,targetModule.name productionModule,targetSection.uid productionSectionUid,targetSection.name productionSection FROM scheduled_employee_mutations sm JOIN employees e ON e.id=sm.employee_id JOIN sites sourceSite ON sourceSite.id=e.current_site_id JOIN sites targetSite ON targetSite.id=sm.target_site_id LEFT JOIN departments targetDepartment ON targetDepartment.id=sm.target_department_id LEFT JOIN positions targetPosition ON targetPosition.id=sm.target_position_id LEFT JOIN work_groups targetWorkGroup ON targetWorkGroup.id=sm.target_work_group_id JOIN employee_types sourceType ON sourceType.id=e.employee_type_id JOIN employee_types targetType ON targetType.id=sm.target_employee_type_id LEFT JOIN production_module_sections targetMapping ON targetMapping.id=sm.target_production_module_section_id LEFT JOIN production_modules targetModule ON targetModule.id=targetMapping.production_module_id LEFT JOIN production_sections targetSection ON targetSection.id=targetMapping.production_section_id`
 
 export const employeesRouter = Router()
 employeesRouter.use(authenticate)
@@ -2281,7 +2300,7 @@ employeesRouter.get('/contracts/print-previews', requirePermission('employees.vi
       const row = byUid.get(uid)
       if (!row) throw new ApiError(404, 'Kontrak tidak ditemukan.')
       enforceSite(res.locals.auth as AuthContext, row.site)
-      assertContractPrintEligible(row.employeeType, row.contractType)
+      assertContractPrintEligible(row.employeeType, row.contractType, row.termsJson)
         const terms =
           typeof row.termsJson === 'string'
             ? JSON.parse(row.termsJson || '{}')
@@ -2386,7 +2405,7 @@ employeesRouter.get(
     const row = rows[0]
     if (!row) throw new ApiError(404, 'Kontrak tidak ditemukan.')
     enforceSite(res.locals.auth as AuthContext, row.site)
-    assertContractPrintEligible(row.employeeType, row.contractType)
+    assertContractPrintEligible(row.employeeType, row.contractType, row.termsJson)
       const terms =
         typeof row.termsJson === 'string'
           ? JSON.parse(row.termsJson || '{}')
@@ -2425,7 +2444,7 @@ employeesRouter.post(
     const row = rows[0]
     if (!row) throw new ApiError(404, 'Kontrak tidak ditemukan.')
     enforceSite(auth, row.site)
-    assertContractPrintEligible(row.employeeType, row.contractType)
+    assertContractPrintEligible(row.employeeType, row.contractType, row.termsJson)
       const terms =
         typeof row.termsJson === 'string'
           ? JSON.parse(row.termsJson || '{}')
@@ -3653,8 +3672,17 @@ employeesRouter.post('/mutations/batch', requirePermission('employees.manage'), 
           `Karyawan ${blocked?.employeeNumber ?? ''} masih memiliki status kerja terjadwal yang belum diselesaikan.`
         )
       }
+      const trainingTransitions = prepared.filter((item) =>
+        item.employee.employeeType === 'TRAINING' && item.input.employeeType === 'BORONGAN'
+        && item.input.effectiveFrom > businessDate()
+      )
+      for (const item of trainingTransitions) {
+        if (item.input.site !== item.employee.site) throw new ApiError(422, 'Transisi Training ke Borongan terjadwal harus tetap pada site yang sama.')
+        await assertTypeChangeContractBoundary(conn, Number(employeeByUid.get(item.employeeUid)?.id), 'TRAINING', 'BORONGAN', item.input.effectiveFrom)
+      }
       const typeChangeEmployeeIds = prepared
         .filter((item) => item.input.employeeType !== item.employee.employeeType)
+        .filter((item) => !trainingTransitions.includes(item))
         .map((item) => Number(employeeByUid.get(item.employeeUid)?.id))
       if (typeChangeEmployeeIds.length) {
         const [openContracts] = await conn.query<RowDataPacket[]>(
@@ -3860,8 +3888,10 @@ employeesRouter.post(
             409,
             'Karyawan masih memiliki status kerja terjadwal yang belum diselesaikan.'
           )
+        if (employee.employeeType === 'TRAINING' && input.employeeType === 'BORONGAN' && input.site !== employee.site)
+          throw new ApiError(422, 'Transisi Training ke Borongan terjadwal harus tetap pada site yang sama.')
         if (input.employeeType !== employee.employeeType)
-          await assertTypeChangeHasNoOpenContract(conn, employee.id)
+          await assertTypeChangeContractBoundary(conn, employee.id, employee.employeeType, input.employeeType, input.effectiveFrom)
         const [active] = await conn.query<RowDataPacket[]>(
           "SELECT id,DATE_FORMAT(effective_from,'%Y-%m-%d') effectiveFrom FROM employee_employment_histories WHERE employee_id=? AND effective_to IS NULL FOR UPDATE",
           [employee.id]
@@ -3958,8 +3988,11 @@ employeesRouter.patch(
         )
         if (!locked[0] || !['SCHEDULED', 'FAILED'].includes(locked[0].status))
           throw new ApiError(409, 'Mutasi terjadwal ini tidak dapat diubah.')
+        await assertNoLinkedTransitionContract(conn, scheduleUid)
+        if (employee.employeeType === 'TRAINING' && input.employeeType === 'BORONGAN' && input.site !== employee.site)
+          throw new ApiError(422, 'Transisi Training ke Borongan terjadwal harus tetap pada site yang sama.')
         if (input.employeeType !== employee.employeeType)
-          await assertTypeChangeHasNoOpenContract(conn, existing.employeeId)
+          await assertTypeChangeContractBoundary(conn, existing.employeeId, employee.employeeType, input.employeeType, input.effectiveFrom, { mutationUid: scheduleUid })
         const [active] = await conn.query<RowDataPacket[]>(
           "SELECT id,DATE_FORMAT(effective_from,'%Y-%m-%d') effectiveFrom FROM employee_employment_histories WHERE employee_id=? AND effective_to IS NULL FOR UPDATE",
           [existing.employeeId]
@@ -4020,6 +4053,21 @@ employeesRouter.patch(
 )
 
 employeesRouter.post(
+  '/scheduled-mutations/:scheduledUid/retry',
+  requirePermission('employees.manage'),
+  async (req, res, next) => {
+    try {
+      const uid = routeParam(req.params.scheduledUid)
+      const [rows] = await pool.query<RowDataPacket[]>(`${scheduledMutationSelect} WHERE sm.uid=?`, [uid])
+      if (!rows[0]) throw new ApiError(404, 'Mutasi terjadwal tidak ditemukan.')
+      enforceSite(res.locals.auth, rows[0].sourceSite)
+      enforceSite(res.locals.auth, rows[0].site)
+      res.json(await retryScheduledMutation(uid, res.locals.auth))
+    } catch (error) { next(error) }
+  }
+)
+
+employeesRouter.post(
   '/scheduled-mutations/:scheduledUid/cancel',
   requirePermission('employees.manage'),
   async (req, res, next) => {
@@ -4042,6 +4090,7 @@ employeesRouter.post(
             409,
             'Mutasi terjadwal ini tidak dapat dibatalkan.'
           )
+        await assertNoLinkedTransitionContract(conn, scheduleUid)
         await conn.execute(
           "UPDATE scheduled_employee_mutations SET status='CANCELLED',cancelled_at=CURRENT_TIMESTAMP(3),updated_by=? WHERE id=?",
           [auth.id, schedule.id]
@@ -4352,9 +4401,20 @@ async function createDraftContract(
     "SELECT e.id,e.uid,e.employee_number employeeNumber,DATE_FORMAT(e.join_date,'%Y-%m-%d') joinDate,et.code employeeType,s.id siteId,s.code site,p.name position FROM employees e JOIN employee_types et ON et.id=e.employee_type_id JOIN sites s ON s.id=e.current_site_id LEFT JOIN positions p ON p.id=e.current_position_id WHERE e.uid=? FOR UPDATE",
     [employeeUid]
   )
-  const employee = employees[0]
+  let employee = employees[0]
   if (!employee) throw new ApiError(404, 'Karyawan tidak ditemukan.')
   enforceSite(auth, employee.site)
+  const trainingTransition = employee.employeeType === 'TRAINING' && input.contractType === 'PKWT'
+    ? await resolveScheduledTrainingTransition(conn, Number(employee.id), input.startDate)
+    : undefined
+  if (trainingTransition) {
+    if (input.renewalSourceContractUid || knownRenewalSource)
+      throw new ApiError(422, 'PKWT transisi dibuat dari jadwal mutasi, bukan perpanjangan kontrak Training.')
+    enforceSite(auth, trainingTransition.site)
+    await assertNoLinkedTransitionContract(conn, trainingTransition.mutationUid)
+    employee = { ...employee, employeeType: trainingTransition.employeeType, site: trainingTransition.site,
+      siteId: trainingTransition.siteId, position: trainingTransition.position }
+  }
   let renewalSource = knownRenewalSource
   if (!renewalSource && input.renewalSourceContractUid) {
     const [sourceRows] = await conn.query<RowDataPacket[]>(
@@ -4446,6 +4506,9 @@ async function createDraftContract(
       auth.id,
     ]
   )
+  if (trainingTransition) {
+    await conn.execute('UPDATE employee_contracts SET terms_json=? WHERE uid=?', [JSON.stringify(trainingTransition.termsJson), uid])
+  }
   await writeAudit({
     auth,
     request,
@@ -4454,7 +4517,8 @@ async function createDraftContract(
     table: 'employee_contracts',
     recordUid: uid,
     description: renewalSource ? `Membuat draft perpanjangan ${contractNumber} dari ${renewalSource.contractNumber}.` : `Menambah kontrak ${contractNumber}.`,
-    afterData: renewalSource ? { renewalSourceContractUid: renewalSource.uid, renewalSourceContractNumber: renewalSource.contractNumber } : undefined,
+    afterData: trainingTransition ? { scheduledMutationUid: trainingTransition.mutationUid, sourceContractUid: trainingTransition.sourceContractUid }
+      : renewalSource ? { renewalSourceContractUid: renewalSource.uid, renewalSourceContractNumber: renewalSource.contractNumber } : undefined,
   }, conn)
   return { uid, employeeUid: String(employee.uid), contractNumber }
 }
@@ -4646,7 +4710,7 @@ employeesRouter.post(
       const auth = res.locals.auth as AuthContext
       const today = businessDate()
       const [rows] = await pool.query<RowDataPacket[]>(
-        `SELECT c.uid,c.contract_number contractNumber,c.status,
+        `SELECT c.uid,c.contract_number contractNumber,c.status,c.terms_json termsJson,
                 DATE_FORMAT(c.start_date,'%Y-%m-%d') startDate,
                 DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,
                 e.uid employeeUid,e.employee_number employeeNumber,
@@ -4699,7 +4763,7 @@ employeesRouter.post(
         if (
           !isContractEmployeeTypeCombinationAllowed(
             String(row.contractType),
-            String(row.employeeType)
+            transitionMetadata(row.termsJson) ? 'BORONGAN' : String(row.employeeType)
           )
         ) {
           issues.push(contractEmployeeTypeRuleMessage())
@@ -4826,12 +4890,24 @@ employeesRouter.patch(
       await acquireContractNumberLock(conn)
       contractNumberLockAcquired = true
         const [rows] = await conn.query<RowDataPacket[]>(
-          `SELECT c.id,c.uid,c.employee_id,c.contract_number,c.sequence_number,c.status,c.site_name_snapshot siteNameSnapshot,ct.code contractType,et.code employeeType,DATE_FORMAT(c.start_date,'%Y-%m-%d') startDate,DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,DATE_FORMAT(c.signed_date,'%Y-%m-%d') signedDate,c.notes,DATE_FORMAT(e.join_date,'%Y-%m-%d') joinDate,s.id siteId,s.code site FROM employee_contracts c JOIN contract_types ct ON ct.id=c.contract_type_id JOIN employees e ON e.id=c.employee_id JOIN employee_types et ON et.id=e.employee_type_id JOIN sites s ON s.id=e.current_site_id WHERE c.uid=? FOR UPDATE`,
+          `SELECT c.id,c.uid,c.employee_id,c.contract_number,c.sequence_number,c.status,c.site_name_snapshot siteNameSnapshot,c.terms_json termsJson,ct.code contractType,et.code employeeType,DATE_FORMAT(c.start_date,'%Y-%m-%d') startDate,DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,DATE_FORMAT(c.signed_date,'%Y-%m-%d') signedDate,c.notes,DATE_FORMAT(e.join_date,'%Y-%m-%d') joinDate,s.id siteId,s.code site FROM employee_contracts c JOIN contract_types ct ON ct.id=c.contract_type_id JOIN employees e ON e.id=c.employee_id JOIN employee_types et ON et.id=e.employee_type_id JOIN sites s ON s.id=e.current_site_id WHERE c.uid=? FOR UPDATE`,
           [contractUid]
         )
       const contract = rows[0]
       if (!contract) throw new ApiError(404, 'Kontrak tidak ditemukan.')
       enforceSite(auth, contract.site)
+        const linkedTransition = transitionMetadata(contract.termsJson)
+        if (linkedTransition) {
+          if (input.contractType !== 'PKWT' || input.startDate !== linkedTransition.effectiveFrom)
+            throw new ApiError(409, 'Jenis dan tanggal mulai PKWT terkait mutasi tidak dapat diubah. Batalkan PKWT dan siapkan ulang dari jadwal mutasi.')
+          if (contract.employeeType === 'TRAINING') {
+            const projection = await resolveScheduledTrainingTransition(conn, Number(contract.employee_id), input.startDate)
+            const expected = projection.termsJson.scheduledTrainingTransition
+            if (Object.entries(expected).some(([key, value]) => value !== linkedTransition[key as keyof typeof linkedTransition]))
+              throw new ApiError(409, 'Jadwal mutasi terkait PKWT sudah berubah. Batalkan dan siapkan ulang PKWT.')
+            contract.employeeType = projection.employeeType
+          }
+        }
         if (['EXPIRED', 'TERMINATED', 'CANCELLED'].includes(contract.status))
           throw new ApiError(409, 'Kontrak final tidak dapat diubah.')
         if (
@@ -5234,10 +5310,10 @@ function contractCoverageFrom() {
   return `FROM employees e JOIN employee_types et ON et.id=e.employee_type_id JOIN employee_statuses es ON es.id=e.employee_status_id JOIN sites s ON s.id=e.current_site_id LEFT JOIN production_module_sections pms ON pms.id=e.current_production_module_section_id LEFT JOIN production_modules pm ON pm.id=pms.production_module_id LEFT JOIN production_sections ps ON ps.id=pms.production_section_id LEFT JOIN employee_contracts c ON c.employee_id=e.id AND c.status<>'CANCELLED' AND NOT EXISTS(SELECT 1 FROM employee_contracts newer WHERE newer.employee_id=e.id AND newer.status<>'CANCELLED' AND (newer.start_date>c.start_date OR (newer.start_date=c.start_date AND newer.id>c.id))) LEFT JOIN contract_types ct ON ct.id=c.contract_type_id LEFT JOIN files f ON f.id=c.issued_file_id`
 }
 function contractSelect() {
-  return `SELECT c.id internalContractId,c.uid,e.uid employeeUid,e.full_name employeeName,et.code employeeType,currentEs.code employeeStatus,s.code site,pm.name productionModule,ps.name productionSection,c.contract_number contractNumber,ct.code contractType,c.sequence_number sequenceNumber,DATE_FORMAT(c.start_date,'%Y-%m-%d') startDate,DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,DATE_FORMAT(c.signed_date,'%Y-%m-%d') signedDate,c.status,DATE_FORMAT(c.terminated_at,'%Y-%m-%d') terminatedAt,c.termination_reason terminationReason,c.position_name_snapshot positionNameSnapshot,c.site_name_snapshot siteNameSnapshot,c.salary_or_rate_notes salaryOrRateNotes,c.notes,NOT EXISTS(SELECT 1 FROM employee_contracts newer WHERE newer.employee_id=c.employee_id AND newer.status<>'CANCELLED' AND (newer.start_date>c.start_date OR (newer.start_date=c.start_date AND newer.id>c.id))) isLatestForEmployee,(SELECT COUNT(*) FROM employee_contracts activeContract WHERE activeContract.employee_id=c.employee_id AND activeContract.status='ACTIVE' AND activeContract.start_date<=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')) AND (activeContract.end_date IS NULL OR activeContract.end_date>=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')))) activeValidContractCount,0 isMissingContract,0 isCoverageIssue,f.uid issuedFileUid,f.original_name issuedFileName,f.mime_type issuedFileMimeType,f.size_bytes issuedFileSizeBytes,f.extension issuedFileExtension,f.storage_path issuedFilePath ${contractFrom()} JOIN employee_types et ON et.id=e.employee_type_id`
+  return `SELECT c.id internalContractId,c.uid,e.uid employeeUid,e.full_name employeeName,et.code employeeType,currentEs.code employeeStatus,s.code site,pm.name productionModule,ps.name productionSection,c.contract_number contractNumber,ct.code contractType,c.sequence_number sequenceNumber,DATE_FORMAT(c.start_date,'%Y-%m-%d') startDate,DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,DATE_FORMAT(c.signed_date,'%Y-%m-%d') signedDate,c.status,DATE_FORMAT(c.terminated_at,'%Y-%m-%d') terminatedAt,c.termination_reason terminationReason,c.position_name_snapshot positionNameSnapshot,c.site_name_snapshot siteNameSnapshot,c.salary_or_rate_notes salaryOrRateNotes,c.notes,c.terms_json termsJson,NOT EXISTS(SELECT 1 FROM employee_contracts newer WHERE newer.employee_id=c.employee_id AND newer.status<>'CANCELLED' AND (newer.start_date>c.start_date OR (newer.start_date=c.start_date AND newer.id>c.id))) isLatestForEmployee,(SELECT COUNT(*) FROM employee_contracts activeContract WHERE activeContract.employee_id=c.employee_id AND activeContract.status='ACTIVE' AND activeContract.start_date<=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')) AND (activeContract.end_date IS NULL OR activeContract.end_date>=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')))) activeValidContractCount,0 isMissingContract,0 isCoverageIssue,f.uid issuedFileUid,f.original_name issuedFileName,f.mime_type issuedFileMimeType,f.size_bytes issuedFileSizeBytes,f.extension issuedFileExtension,f.storage_path issuedFilePath ${contractFrom()} JOIN employee_types et ON et.id=e.employee_type_id`
 }
 function contractCoverageSelect() {
-  return `SELECT COALESCE(c.uid,e.uid) uid,e.uid employeeUid,e.full_name employeeName,et.code employeeType,es.code employeeStatus,s.code site,pm.name productionModule,ps.name productionSection,COALESCE(c.contract_number,'Belum ada kontrak') contractNumber,COALESCE(ct.code,'MISSING') contractType,COALESCE(c.sequence_number,0) sequenceNumber,DATE_FORMAT(c.start_date,'%Y-%m-%d') startDate,DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,DATE_FORMAT(c.signed_date,'%Y-%m-%d') signedDate,COALESCE(c.status,'MISSING') status,DATE_FORMAT(c.terminated_at,'%Y-%m-%d') terminatedAt,c.termination_reason terminationReason,c.position_name_snapshot positionNameSnapshot,c.site_name_snapshot siteNameSnapshot,c.salary_or_rate_notes salaryOrRateNotes,c.notes,1 isLatestForEmployee,(SELECT COUNT(*) FROM employee_contracts activeContract WHERE activeContract.employee_id=e.id AND activeContract.status='ACTIVE' AND activeContract.start_date<=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')) AND (activeContract.end_date IS NULL OR activeContract.end_date>=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')))) activeValidContractCount,(c.id IS NULL) isMissingContract,1 isCoverageIssue,f.uid issuedFileUid,f.original_name issuedFileName,f.mime_type issuedFileMimeType,f.size_bytes issuedFileSizeBytes,f.extension issuedFileExtension,f.storage_path issuedFilePath ${contractCoverageFrom()}`
+  return `SELECT COALESCE(c.uid,e.uid) uid,e.uid employeeUid,e.full_name employeeName,et.code employeeType,es.code employeeStatus,s.code site,pm.name productionModule,ps.name productionSection,COALESCE(c.contract_number,'Belum ada kontrak') contractNumber,COALESCE(ct.code,'MISSING') contractType,COALESCE(c.sequence_number,0) sequenceNumber,DATE_FORMAT(c.start_date,'%Y-%m-%d') startDate,DATE_FORMAT(c.end_date,'%Y-%m-%d') endDate,DATE_FORMAT(c.signed_date,'%Y-%m-%d') signedDate,COALESCE(c.status,'MISSING') status,DATE_FORMAT(c.terminated_at,'%Y-%m-%d') terminatedAt,c.termination_reason terminationReason,c.position_name_snapshot positionNameSnapshot,c.site_name_snapshot siteNameSnapshot,c.salary_or_rate_notes salaryOrRateNotes,c.notes,c.terms_json termsJson,1 isLatestForEmployee,(SELECT COUNT(*) FROM employee_contracts activeContract WHERE activeContract.employee_id=e.id AND activeContract.status='ACTIVE' AND activeContract.start_date<=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')) AND (activeContract.end_date IS NULL OR activeContract.end_date>=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+07:00')))) activeValidContractCount,(c.id IS NULL) isMissingContract,1 isCoverageIssue,f.uid issuedFileUid,f.original_name issuedFileName,f.mime_type issuedFileMimeType,f.size_bytes issuedFileSizeBytes,f.extension issuedFileExtension,f.storage_path issuedFilePath ${contractCoverageFrom()}`
 }
 function mapContract(row: RowDataPacket) {
   const {
@@ -5250,7 +5326,8 @@ function mapContract(row: RowDataPacket) {
     issuedFilePath,
     employeeName,
     site,
-    employeeType,
+    employeeType: currentEmployeeType,
+    termsJson,
     employeeStatus,
     isLatestForEmployee,
     activeValidContractCount,
@@ -5258,6 +5335,8 @@ function mapContract(row: RowDataPacket) {
     isCoverageIssue,
     ...contract
   } = row
+  const transition = transitionMetadata(termsJson)
+  const employeeType = transition ? 'BORONGAN' : currentEmployeeType
   const today = businessDate()
   const endDate = String(contract.endDate ?? '')
   const isExpiringWithin7Days =

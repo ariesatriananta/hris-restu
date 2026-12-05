@@ -1,20 +1,28 @@
 import type { EmployeeIdCardItem } from '../domain'
-import { EmployeeIdCardFace } from './id-card'
+import {
+  EmployeeIdCardBackFace,
+  EmployeeIdCardFace,
+  type IdCardPrintSide,
+} from './id-card'
 
 const cardsPerPage = 5
 
 export function IdCardPrintSheet({
   items,
   generatedAt,
+  side = 'front',
 }: {
   items: EmployeeIdCardItem[]
   generatedAt: string
+  side?: IdCardPrintSide
 }) {
+  const CardFace = side === 'back' ? EmployeeIdCardBackFace : EmployeeIdCardFace
   const pages = chunk(items, cardsPerPage)
   return (
     <div
       className='id-card-batch-print-root hidden'
       data-generated-at={generatedAt}
+      data-print-side={side}
       aria-hidden='true'
     >
       {pages.map((page, pageIndex) => (
@@ -25,10 +33,7 @@ export function IdCardPrintSheet({
           <div className='id-card-print-row'>
             {page.map((employee) => (
               <div key={employee.uid} className='id-card-print-slot'>
-                <EmployeeIdCardFace
-                  employee={employee}
-                  className='shadow-none'
-                />
+                <CardFace employee={employee} className='shadow-none' />
               </div>
             ))}
           </div>

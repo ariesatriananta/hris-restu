@@ -23,6 +23,8 @@ import {
   isContractEmployeeTypeCombinationAllowed,
 } from './employee-contract-policy.js'
 import { ApiError } from './errors.js'
+import { transitionMetadata, validateTransitionContract } from './scheduled-training-transition.js'
+import { applyScheduledMutationOnConnection } from './scheduled-mutations.js'
 import {
   continuePrimaryProductionAssignmentAfterRenewal,
   type ContinuedProductionAssignment,
@@ -432,7 +434,8 @@ async function assertRenewalOperationalReadiness(
   conn: PoolConnection,
   employeeId: number,
   effectiveDate: string,
-  dateLabel: string
+  dateLabel: string,
+  activationLabel = 'perpanjangan'
 ) {
   const [employees] = await conn.query<RowDataPacket[]>(
     `SELECT e.employee_number employeeNumber
@@ -461,7 +464,7 @@ async function assertRenewalOperationalReadiness(
   if (histories.length !== 1) {
     throw new ApiError(
       409,
-      `Aktivasi perpanjangan ${employeeNumber} dibatalkan: histori kerja ${dateLabel} tidak tunggal.`
+      `Aktivasi ${activationLabel} ${employeeNumber} dibatalkan: histori kerja ${dateLabel} tidak tunggal.`
     )
   }
 
@@ -484,7 +487,7 @@ async function assertRenewalOperationalReadiness(
     if (shiftAssignments.length !== 1) {
       throw new ApiError(
         409,
-        `Aktivasi perpanjangan ${employeeNumber} dibatalkan: Shift aktif ${dateLabel} tidak ditemukan atau bertumpang tindih.`
+        `Aktivasi ${activationLabel} ${employeeNumber} dibatalkan: Shift aktif ${dateLabel} tidak ditemukan atau bertumpang tindih.`
       )
     }
   }
@@ -511,7 +514,7 @@ async function assertRenewalOperationalReadiness(
     if (jobAssignments.length !== 1) {
       throw new ApiError(
         409,
-        `Aktivasi perpanjangan ${employeeNumber} dibatalkan: pekerjaan utama aktif ${dateLabel} tidak ditemukan atau bertumpang tindih.`
+        `Aktivasi ${activationLabel} ${employeeNumber} dibatalkan: pekerjaan utama aktif ${dateLabel} tidak ditemukan atau bertumpang tindih.`
       )
     }
     const [rates] = await conn.query<RowDataPacket[]>(
@@ -528,7 +531,7 @@ async function assertRenewalOperationalReadiness(
     if (rates.length !== 1) {
       throw new ApiError(
         409,
-        `Aktivasi perpanjangan ${employeeNumber} dibatalkan: tarif pekerjaan aktif ${dateLabel} tidak ditemukan atau bertumpang tindih.`
+        `Aktivasi ${activationLabel} ${employeeNumber} dibatalkan: tarif pekerjaan aktif ${dateLabel} tidak ditemukan atau bertumpang tindih.`
       )
     }
   }
@@ -685,6 +688,42 @@ export async function synchronizeActiveContractAfterEdit(
   })
 }
 
+async function prepareTrainingTransition(
+  conn: PoolConnection,contract: RowDataPacket,action:'schedule'|'activate',today:string,auth?:AuthContext
+) {
+  const meta = transitionMetadata(contract.terms_json)
+  if (!meta) return undefined
+  if (auth && !auth.roles.includes('SUPER_ADMIN') && !auth.siteAccess.includes(String(contract.site)))
+    throw new ApiError(403,'Akses site ditolak.')
+  const projection = await validateTransitionContract(conn,contract,action)
+  if (action === 'activate') {
+    const startDate=String(contract.contractStartDate)
+    assertContractActivationPeriod(contract.contractEndDate,today)
+    lifecycleNextStatus({action,status:String(contract.status),startDate,endDate:contract.contractEndDate,
+      today,effectiveDate:startDate,hasReason:false})
+    const [sourceRows] = await conn.query<RowDataPacket[]>(
+      `SELECT id,uid,status FROM employee_contracts WHERE uid=? AND employee_id=? FOR UPDATE`,
+      [meta.sourceContractUid,contract.employee_id])
+    const source=sourceRows[0]
+    if (!source || !['ACTIVE','EXPIRED'].includes(String(source.status)))
+      throw new ApiError(409,'Kontrak Training sumber tidak lagi tersedia untuk transisi.')
+    if (source.status === 'ACTIVE') {
+      await conn.execute("UPDATE employee_contracts SET status='EXPIRED',updated_by=? WHERE id=?",[auth?.id??null,source.id])
+      await conn.execute(`INSERT INTO employee_contract_lifecycle_events(uid,contract_id,from_status,to_status,effective_date,reason,source,actor_user_id)
+        VALUES(?,?,'ACTIVE','EXPIRED',?,'Periode Training berakhir pada transisi Borongan.',?,?)`,
+        [randomUUID(),source.id,startDate,auth?'MANUAL':'CRON',auth?.id??null])
+      await auditLifecycle(conn,{auth,siteId:contract.siteId,contractId:source.id,contractUid:source.uid,
+        description:'Kontrak Training berakhir bersamaan dengan transisi Borongan.'})
+    }
+    const result=await applyScheduledMutationOnConnection(conn,meta.mutationUid,true,auth)
+    if (result.status !== 'APPLIED') throw new ApiError(409,
+      result.status==='FAILED'?result.reason:'Jadwal mutasi transisi belum dapat diterapkan.')
+    await assertRenewalOperationalReadiness(conn,Number(contract.employee_id),startDate,'pada tanggal mulai transisi','transisi')
+    if (startDate<today) await assertRenewalOperationalReadiness(conn,Number(contract.employee_id),today,'pada hari aktivasi transisi','transisi')
+  }
+  return projection
+}
+
 export async function transitionContract(
   contractUid: string,
   action: ContractTransitionAction,
@@ -692,9 +731,25 @@ export async function transitionContract(
   auth?: AuthContext
 ) {
   const conn = await pool.getConnection()
-  const today = businessDate()
   try {
     await conn.beginTransaction()
+    const result = await transitionContractOnConnection(conn,contractUid,action,input,auth)
+    await conn.commit()
+    return result
+  } catch (error) {
+    await conn.rollback()
+    throw error
+  } finally { conn.release() }
+}
+
+export async function transitionContractOnConnection(
+  conn: PoolConnection,
+  contractUid: string,
+  action: ContractTransitionAction,
+  input: { effectiveDate?: string; reason?: string },
+  auth?: AuthContext
+) {
+  const today = businessDate()
     const [rows] = await conn.query<RowDataPacket[]>(
       `SELECT c.*,
       DATE_FORMAT(c.start_date,'%Y-%m-%d') contractStartDate,
@@ -711,6 +766,28 @@ export async function transitionContract(
     const contract = rows[0]
     if (!contract) throw new ApiError(404, 'Kontrak tidak ditemukan.')
     if (
+      auth &&
+      !auth.roles.includes('SUPER_ADMIN') &&
+      !auth.siteAccess.includes(contract.site)
+    )
+      throw new ApiError(403, 'Akses site ditolak.')
+    if (['cancel','terminate','resign'].includes(action)) {
+      const [dependents] = await conn.query<RowDataPacket[]>(
+        `SELECT linked.uid FROM employee_contracts linked
+         JOIN scheduled_employee_mutations mutation
+           ON mutation.uid=JSON_UNQUOTE(JSON_EXTRACT(linked.terms_json,'$.scheduledTrainingTransition.mutationUid'))
+         WHERE linked.employee_id=? AND linked.status IN ('DRAFT','SCHEDULED')
+           AND mutation.status IN ('SCHEDULED','FAILED')
+           AND JSON_UNQUOTE(JSON_EXTRACT(linked.terms_json,'$.scheduledTrainingTransition.sourceContractUid'))=? FOR UPDATE`,
+        [contract.employee_id,contract.uid])
+      if (dependents[0]) throw new ApiError(409,
+        'Batalkan PKWT transisi terkait terlebih dahulu sebelum mengubah lifecycle kontrak Training sumber.')
+    }
+    if (['schedule','activate'].includes(action)) {
+      const projection = await prepareTrainingTransition(conn,contract,action as 'schedule'|'activate',today,auth)
+      if (projection) contract.employeeType = 'BORONGAN'
+    }
+    if (
       ['schedule', 'activate'].includes(action) &&
       !isContractEmployeeTypeCombinationAllowed(
         contract.contractType,
@@ -719,12 +796,6 @@ export async function transitionContract(
     ) {
       throw new ApiError(422, contractEmployeeTypeRuleMessage())
     }
-    if (
-      auth &&
-      !auth.roles.includes('SUPER_ADMIN') &&
-      !auth.siteAccess.includes(contract.site)
-    )
-      throw new ApiError(403, 'Akses site ditolak.')
     const source = auth ? 'MANUAL' : 'CRON'
     const contractStartDate = String(contract.contractStartDate)
     const contractEndDate = contract.contractEndDate
@@ -844,14 +915,7 @@ export async function transitionContract(
       contractUid,
       description: `Lifecycle kontrak: ${contract.status} menjadi ${next}.`,
     })
-    await conn.commit()
     return { uid: contractUid, status: next }
-  } catch (error) {
-    await conn.rollback()
-    throw error
-  } finally {
-    conn.release()
-  }
 }
 
 export async function activateContractsBatch(
@@ -869,7 +933,7 @@ export async function activateContractsBatch(
     }> = []
     for (const contractUid of contractUids) {
       const [rows] = await conn.query<RowDataPacket[]>(
-        `SELECT c.id,c.uid,c.employee_id,c.contract_number,c.status,
+        `SELECT c.id,c.uid,c.employee_id,c.contract_number,c.status,c.terms_json,
                 DATE_FORMAT(c.start_date,'%Y-%m-%d') contractStartDate,
                 DATE_FORMAT(c.end_date,'%Y-%m-%d') contractEndDate,
                 ct.code contractType,et.code employeeType,
@@ -890,6 +954,7 @@ export async function activateContractsBatch(
       ) {
         throw new ApiError(403, 'Akses site ditolak.')
       }
+      if (await prepareTrainingTransition(conn,contract,'activate',today,auth)) contract.employeeType='BORONGAN'
       if (
         !isContractEmployeeTypeCombinationAllowed(
           String(contract.contractType),
@@ -1595,15 +1660,19 @@ async function recordCronContractFailure(
 export async function reconcileContracts() {
   const today = businessDate()
   const [expired] = await pool.query<RowDataPacket[]>(
-    "SELECT uid FROM employee_contracts WHERE status='ACTIVE' AND end_date<?",
+    `SELECT c.uid FROM employee_contracts c WHERE c.status='ACTIVE' AND c.end_date<? AND NOT EXISTS (SELECT 1 FROM employee_contracts transition_contract
+      JOIN scheduled_employee_mutations transition_mutation ON transition_mutation.uid=JSON_UNQUOTE(JSON_EXTRACT(transition_contract.terms_json,'$.scheduledTrainingTransition.mutationUid'))
+      WHERE transition_contract.employee_id=c.employee_id AND transition_contract.status IN ('DRAFT','SCHEDULED')
+      AND transition_mutation.status IN ('SCHEDULED','FAILED')
+      AND JSON_UNQUOTE(JSON_EXTRACT(transition_contract.terms_json,'$.scheduledTrainingTransition.sourceContractUid'))=c.uid)`,
     [today]
   )
   const [lapsedScheduled] = await pool.query<RowDataPacket[]>(
-    "SELECT uid FROM employee_contracts WHERE status='SCHEDULED' AND end_date<? ORDER BY end_date,id",
+    "SELECT uid FROM employee_contracts WHERE status='SCHEDULED' AND JSON_EXTRACT(terms_json,'$.scheduledTrainingTransition') IS NULL AND end_date<? ORDER BY end_date,id",
     [today]
   )
   const [scheduled] = await pool.query<RowDataPacket[]>(
-    "SELECT uid FROM employee_contracts WHERE status='SCHEDULED' AND start_date<=? AND (end_date IS NULL OR end_date>=?) ORDER BY start_date,id",
+    "SELECT uid FROM employee_contracts WHERE status='SCHEDULED' AND JSON_EXTRACT(terms_json,'$.scheduledTrainingTransition') IS NULL AND start_date<=? AND (end_date IS NULL OR end_date>=?) ORDER BY start_date,id",
     [today, today]
   )
   let activated = 0
@@ -1694,6 +1763,12 @@ export async function reconcileContracts() {
      LEFT JOIN employee_contracts ended_contract
        ON ended_contract.employee_id=e.id
       AND ended_contract.status IN ('EXPIRED','TERMINATED')
+     WHERE NOT EXISTS (
+       SELECT 1 FROM scheduled_employee_mutations pending_mutation
+       JOIN employee_contracts pending_contract ON pending_contract.employee_id=pending_mutation.employee_id
+        AND JSON_UNQUOTE(JSON_EXTRACT(pending_contract.terms_json,'$.scheduledTrainingTransition.mutationUid'))=pending_mutation.uid
+       WHERE pending_mutation.employee_id=e.id AND pending_mutation.status IN ('SCHEDULED','FAILED')
+         AND pending_contract.status IN ('DRAFT','SCHEDULED'))
      GROUP BY e.id,e.uid,e.employee_number,e.full_name,s.code,e.current_site_id,es.code,e.resign_date,et.code`,
     [today, today]
   )

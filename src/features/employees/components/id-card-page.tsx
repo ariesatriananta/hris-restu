@@ -43,7 +43,11 @@ import type {
   SiteCode,
 } from '../domain'
 import { statusLabel } from '../utils'
-import { EmployeeIdCardFace } from './id-card'
+import {
+  EmployeeIdCardFace,
+  IdCardPrintMenu,
+  type IdCardPrintSide,
+} from './id-card'
 import { IdCardPrintSheet } from './id-card-print-sheet'
 import { ProductionLabelPage } from './production-label-page'
 
@@ -192,6 +196,7 @@ function IdCardManager({
   )
   const [preview, setPreview] = useState<EmployeeIdCardItem>()
   const [printData, setPrintData] = useState<{
+    side: IdCardPrintSide
     generatedAt: string
     items: EmployeeIdCardItem[]
   }>()
@@ -311,11 +316,11 @@ function IdCardManager({
     })
   }
 
-  const printSelected = async () => {
+  const printSelected = async (side: IdCardPrintSide) => {
     if (!selected.size) return toast.error('Pilih minimal satu karyawan.')
     try {
       const data = await printMutation.mutateAsync([...selected.keys()])
-      setPrintData(data)
+      setPrintData({ ...data, side })
     } catch {
       toast.error('Data cetak ID Card gagal disiapkan.')
     }
@@ -327,12 +332,12 @@ function IdCardManager({
         <div>
           <h2 className='text-lg font-semibold'>ID Card Karyawan</h2>
           <p className='text-sm text-muted-foreground'>
-            Pilih hingga 100 karyawan. Setiap lembar A4 memuat satu baris berisi
-            lima kartu portrait berukuran ringkas.
+            Pilih hingga 100 karyawan. Setiap lembar A4 landscape memuat lima
+            kartu berukuran 5,5 x 8,5 cm.
           </p>
         </div>
-        <Button
-          onClick={() => void printSelected()}
+        <IdCardPrintMenu
+          onPrint={(side) => void printSelected(side)}
           disabled={!selected.size || printMutation.isPending}
         >
           {printMutation.isPending ? (
@@ -341,7 +346,7 @@ function IdCardManager({
             <Printer />
           )}
           Cetak {selected.size ? `${selected.size} kartu` : 'pilihan'}
-        </Button>
+        </IdCardPrintMenu>
       </div>
 
       <div className='mb-4 rounded-lg border bg-muted/20 p-3'>
@@ -493,13 +498,13 @@ function IdCardManager({
           <span className='text-sm font-medium'>
             {selectedItems.length} kartu siap dicetak
           </span>
-          <Button
+          <IdCardPrintMenu
             size='sm'
-            onClick={() => void printSelected()}
+            onPrint={(side) => void printSelected(side)}
             disabled={printMutation.isPending}
           >
             <Printer /> Cetak
-          </Button>
+          </IdCardPrintMenu>
         </div>
       )}
 
@@ -528,6 +533,7 @@ function IdCardManager({
         <IdCardPrintSheet
           items={printData.items}
           generatedAt={printData.generatedAt}
+          side={printData.side}
         />
       )}
     </div>

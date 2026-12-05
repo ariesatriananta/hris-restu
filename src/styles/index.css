@@ -225,6 +225,19 @@
     -webkit-print-color-adjust: exact;
   }
 
+  .id-card-print-root .id-card-back-face {
+    display: none !important;
+  }
+
+  .id-card-print-root[data-print-side='back'] .id-card-front-face {
+    display: none !important;
+  }
+
+  .id-card-print-root[data-print-side='back'] .id-card-back-face {
+    display: flex !important;
+    margin: 0 !important;
+  }
+
   .id-card-batch-print-root {
     position: absolute !important;
     inset: 0 auto auto 0 !important;

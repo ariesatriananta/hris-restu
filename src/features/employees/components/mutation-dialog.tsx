@@ -62,8 +62,7 @@ const mutationSchema = z
     (value) =>
       !editableMutationFields(value.changeType, value.employeeType).has(
         'productionAssignment'
-      ) ||
-      Boolean(value.productionModuleSectionUid),
+      ) || Boolean(value.productionModuleSectionUid),
     {
       path: ['productionModuleSectionUid'],
       message: 'Bagian produksi wajib dipilih.',
@@ -91,11 +90,11 @@ export function MutationDialog({
     resolver: zodResolver(mutationSchema),
     defaultValues: {
       site: employee.site,
-      department: employee.department,
-      position: employee.position,
-      workGroup: schedule?.workGroup ?? employee.workGroup,
-      productionModuleUid: employee.productionModuleUid,
-      productionModuleSectionUid: employee.productionModuleSectionUid,
+      department: employee.department ?? '',
+      position: employee.position ?? '',
+      workGroup: schedule?.workGroup ?? employee.workGroup ?? '',
+      productionModuleUid: employee.productionModuleUid ?? '',
+      productionModuleSectionUid: employee.productionModuleSectionUid ?? '',
       employeeType: employee.employeeType,
       effectiveFrom: businessDateInput(),
       changeType: 'TRANSFER',
@@ -105,20 +104,21 @@ export function MutationDialog({
     if (!open) return
     form.reset({
       site: schedule?.site ?? employee.site,
-      department: schedule?.department ?? employee.department,
-      position: schedule?.position ?? employee.position,
-      workGroup: employee.workGroup,
+      department: schedule?.department ?? employee.department ?? '',
+      position: schedule?.position ?? employee.position ?? '',
+      workGroup: employee.workGroup ?? '',
       productionModuleUid:
-        schedule?.productionModuleUid ?? employee.productionModuleUid,
+        schedule?.productionModuleUid ?? employee.productionModuleUid ?? '',
       productionModuleSectionUid:
         schedule?.productionModuleSectionUid ??
-        employee.productionModuleSectionUid,
+        employee.productionModuleSectionUid ??
+        '',
       employeeType: schedule?.employeeType ?? employee.employeeType,
       effectiveFrom: schedule?.effectiveFrom ?? businessDateInput(),
       changeType: schedule?.changeType ?? 'TRANSFER',
-      referenceNumber: schedule?.referenceNumber,
-      reason: schedule?.reason,
-      notes: schedule?.notes,
+      referenceNumber: schedule?.referenceNumber ?? '',
+      reason: schedule?.reason ?? '',
+      notes: schedule?.notes ?? '',
     })
   }, [employee, form, open, schedule])
   const selectedSite = useWatch({ control: form.control, name: 'site' })
@@ -158,11 +158,11 @@ export function MutationDialog({
     const current = form.getValues()
     form.reset({
       site: employee.site,
-      department: employee.department,
-      position: employee.position,
-      workGroup: employee.workGroup,
-      productionModuleUid: employee.productionModuleUid,
-      productionModuleSectionUid: employee.productionModuleSectionUid,
+      department: employee.department ?? '',
+      position: employee.position ?? '',
+      workGroup: employee.workGroup ?? '',
+      productionModuleUid: employee.productionModuleUid ?? '',
+      productionModuleSectionUid: employee.productionModuleSectionUid ?? '',
       employeeType: employee.employeeType,
       effectiveFrom: current.effectiveFrom,
       changeType,
@@ -247,7 +247,30 @@ export function MutationDialog({
               }
               setPendingInput(input as MutationInput)
             },
-            () => toast.error('Periksa field mutasi yang masih belum valid.')
+            (errors) => {
+              const firstError = Object.entries(errors).find(
+                ([, error]) => error?.message
+              )
+              const fieldLabels: Record<string, string> = {
+                site: 'Site tujuan',
+                department: 'Departemen',
+                position: 'Jabatan',
+                workGroup: 'Kelompok kerja',
+                employeeType: 'Jenis karyawan baru',
+                productionModuleUid: 'Modul produksi',
+                productionModuleSectionUid: 'Bagian produksi',
+                effectiveFrom: 'Tanggal efektif',
+                changeType: 'Jenis perubahan',
+                referenceNumber: 'Nomor referensi',
+                reason: 'Alasan',
+                notes: 'Catatan',
+              }
+              toast.error(
+                firstError
+                  ? `${fieldLabels[firstError[0]] ?? 'Field mutasi'}: ${firstError[1].message}`
+                  : 'Periksa field mutasi yang masih belum valid.'
+              )
+            }
           )}
         >
           <label className='grid gap-1 text-sm'>

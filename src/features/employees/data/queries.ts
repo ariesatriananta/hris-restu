@@ -57,6 +57,7 @@ import {
   importMutations,
   updateScheduledMutation,
   cancelScheduledMutation,
+  retryScheduledMutation,
   deleteEmploymentMutation,
   listScheduledStatusChanges,
   scheduleStatusChange,
@@ -485,6 +486,13 @@ export function useCancelScheduledMutation() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (uid: string) => cancelScheduledMutation(uid),
+    onSuccess: () => invalidate(queryClient),
+  })
+}
+export function useRetryScheduledMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (uid: string) => retryScheduledMutation(uid),
     onSuccess: () => invalidate(queryClient),
   })
 }

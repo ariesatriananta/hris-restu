@@ -127,6 +127,7 @@ describe('contract lifecycle latest excludes cancelled history', () => {
     `)
     db.exec('ALTER TABLE employees ADD COLUMN notes TEXT')
     db.exec('ALTER TABLE employees ADD COLUMN current_position_id INTEGER')
+    db.exec('ALTER TABLE employee_contracts ADD COLUMN terms_json TEXT')
     const sqlForSqlite = (sql: string) => sql.replace(/\s+FOR UPDATE\b/gi, '')
       .replace(/DATE_ADD\(\?, INTERVAL 7 DAY\)/g, "date(?,'+7 days')")
       .replace(/GROUP_CONCAT\(DISTINCT active_contract.contract_number ORDER BY active_contract.contract_number SEPARATOR ', '\)/g, 'GROUP_CONCAT(DISTINCT active_contract.contract_number)')

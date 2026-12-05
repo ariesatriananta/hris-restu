@@ -440,6 +440,13 @@ export const cancelScheduledMutation = async (uid: string) => {
   await apiClient.post(`/employees/scheduled-mutations/${uid}/cancel`)
 }
 
+export const retryScheduledMutation = async (uid: string) =>
+  (
+    await apiClient.post<{ status: 'APPLIED' | 'FAILED' | 'SKIPPED' }>(
+      `/employees/scheduled-mutations/${uid}/retry`
+    )
+  ).data
+
 export const deleteEmploymentMutation = async (
   historyUid: string,
   input: { reason: string; confirmation: 'HAPUS' }

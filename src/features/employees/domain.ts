@@ -511,6 +511,7 @@ export interface ScheduledEmployeeMutation {
   employeeName: string
   employeeNumber: string
   sourceSite: SiteCode
+  sourceEmployeeType?: EmployeeTypeCode
   site: SiteCode
   department?: string
   position?: string

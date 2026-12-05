@@ -192,6 +192,18 @@ Project ini adalah HRIS internal PT Restu Sejati Inti Abadi untuk tiga site oper
   `OTHER` atau `GROUP_CHANGE`. Pemeriksaan yang sama berlaku pada mutasi
   individual, batch, pembuatan jadwal, pengubahan jadwal, dan pemeriksaan ulang
   saat cron mengeksekusi jadwal (termasuk jadwal lama).
+- Pengecualian transisi terjadwal Training ke Borongan: pada site yang sama,
+  tanggal efektif mutasi boleh tepat H+1 dari akhir normal kontrak Training
+  `ACTIVE`/`EXPIRED`. Profil dan histori saat ini tetap Training sampai tanggal
+  efektif. PKWT dibuat dari jadwal tersebut dengan tanggal mulai yang sama;
+  metadata keterkaitan dibuat server, bukan input pengguna. PKWT harus
+  dijadwalkan sebelum transisi dieksekusi. Cron memproses akhir Training,
+  mutasi, pemeriksaan Shift/pekerjaan utama/tarif Borongan, dan aktivasi PKWT
+  dalam satu transaksi. Kegagalan membatalkan seluruh perubahan transisi dan
+  menandai jadwal `FAILED`; aksi Coba lagi memeriksa ulang kesiapan, termasuk
+  tanggal efektif asli dan hari eksekusi jika terlambat. Kontrak terkait wajib
+  dibatalkan dahulu sebelum jadwal mutasi diubah/dibatalkan. Transisi lintas
+  site, jeda tanggal, dan terminasi/resign terjadwal tidak termasuk pengecualian.
 - Mutasi massal memeriksa ulang seluruh karyawan dalam transaksi dan ditolak
   bila salah satunya memiliki perubahan status kerja terjadwal `SCHEDULED`
   atau `FAILED`, termasuk resign maupun terminasi. Konflik membatalkan seluruh

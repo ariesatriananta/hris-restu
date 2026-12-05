@@ -19,6 +19,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { currentListReturnTo } from '@/lib/list-return-to'
 import { useTableUrlState, type NavigateFn } from '@/hooks/use-table-url-state'
 import { Button } from '@/components/ui/button'
@@ -50,12 +51,14 @@ import {
   useEmployee,
   useHistoryList,
   useScheduledMutationList,
+  useRetryScheduledMutation,
 } from '../data/queries'
 import type {
   EmploymentHistory,
   ScheduledEmployeeMutation,
   SiteCode,
 } from '../domain'
+import { canPrepareScheduledPkwt } from '../scheduled-contract-transition'
 import { formatDate, statusLabel } from '../utils'
 import { BatchMutationDialog } from './batch-mutation-dialog'
 import { MutationDeleteDialog } from './mutation-delete-dialog'
@@ -419,6 +422,33 @@ export function MutationPage({
   )
 }
 
+function RetryScheduledMutationButton({ uid }: { uid: string }) {
+  const retry = useRetryScheduledMutation()
+  return (
+    <Button
+      variant='outline'
+      size='sm'
+      disabled={retry.isPending}
+      onClick={() =>
+        retry.mutate(uid, {
+          onSuccess: (result) =>
+            result.status === 'APPLIED'
+              ? toast.success('Mutasi berhasil diterapkan.')
+              : toast.error(
+                  'Mutasi belum dapat diterapkan. Periksa alasan kegagalan pada jadwal.'
+                ),
+          onError: () =>
+            toast.error(
+              'Percobaan ulang gagal. Muat ulang jadwal dan coba kembali.'
+            ),
+        })
+      }
+    >
+      <RefreshCcw /> {retry.isPending ? 'Memproses...' : 'Coba lagi'}
+    </Button>
+  )
+}
+
 const scheduledFilters = [
   {
     columnId: 'site',
@@ -545,6 +575,23 @@ function ScheduledMutationsTable({
         id: 'actions',
         cell: ({ row }) => (
           <div className='flex justify-end gap-1'>
+            {canPrepareScheduledPkwt(row.original) && (
+              <Button variant='outline' size='sm' asChild>
+                <Link
+                  to='/karyawan/pkwt/tambah'
+                  search={{
+                    employeeUid: row.original.employeeUid,
+                    mutationUid: row.original.uid,
+                    returnTo,
+                  }}
+                >
+                  Siapkan PKWT
+                </Link>
+              </Button>
+            )}
+            {row.original.status === 'FAILED' && (
+              <RetryScheduledMutationButton uid={row.original.uid} />
+            )}
             {['SCHEDULED', 'FAILED'].includes(row.original.status) && (
               <>
                 <DataTableActionButton

@@ -69,9 +69,10 @@ const flows = [
 async function request(
   flow: (typeof flows)[number],
   changeType: string,
-  employeeType: string
+  employeeType: string,
+  overrides: Record<string, unknown> = {}
 ) {
-  const body = input(changeType, employeeType, flow !== 'individual')
+  const body = { ...input(changeType, employeeType, flow !== 'individual'), ...overrides }
   const path =
     flow === 'individual'
       ? `/${employeeUid}/mutations`
@@ -117,6 +118,7 @@ beforeEach(() => {
   mocks.execute.mockResolvedValue([{ affectedRows: 1 }])
   mocks.query.mockImplementation(async (sqlValue: unknown) => {
     const sql = String(sqlValue)
+    if (sql.includes('scheduledTrainingTransition.mutationUid')) return [[]]
     if (sql.includes('FROM employee_contracts'))
       return [
         openContract
@@ -159,6 +161,18 @@ beforeEach(() => {
 })
 
 describe.each(flows)('mutation type guard: %s', (flow) => {
+  it('accepts blank form work group as unchanged SQL NULL during type change', async () => {
+    openContract = false
+    const response = await request(flow, 'TYPE_CHANGE', 'TRAINING', { workGroup: '' })
+    expect(response.status, await response.clone().text()).toBe(flow === 'schedule-edit' ? 204 : 201)
+    expect(mocks.commit).toHaveBeenCalledOnce()
+  })
+  it('still rejects changing work group through a type change', async () => {
+    openContract = false
+    const response = await request(flow, 'TYPE_CHANGE', 'TRAINING', { workGroup: 'Different group' })
+    expect(response.status, await response.clone().text()).toBe(422)
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
   it.each(['OTHER', 'GROUP_CHANGE', 'TYPE_CHANGE'])(
     'blocks actual type changes with open contracts regardless of %s label',
     async (label) => {
@@ -176,7 +190,7 @@ describe.each(flows)('mutation type guard: %s', (flow) => {
     )
     expect(
       mocks.query.mock.calls.some(([sql]) =>
-        String(sql).includes('FROM employee_contracts')
+        String(sql).includes('FROM employee_contracts') && String(sql).includes("IN ('DRAFT','SCHEDULED','ACTIVE')")
       )
     ).toBe(false)
     expect(mocks.commit).toHaveBeenCalledOnce()

@@ -1,20 +1,111 @@
-import { useRef } from 'react'
-import { Download, Printer } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, Download, Printer } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import { APP_LOGO_SRC, APP_NAME, SHOW_APP_LOGO } from '@/lib/app-branding'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import type { Employee, EmployeeIdCardItem } from '../domain'
 
 type IdCardEmployee = Employee | EmployeeIdCardItem
+export type IdCardPrintSide = 'front' | 'back'
 
 export function EmployeeIdCard({ employee }: { employee: IdCardEmployee }) {
+  const [printRequest, setPrintRequest] = useState<{ side: IdCardPrintSide }>()
+
+  useEffect(() => {
+    if (!printRequest) return
+    const frame = window.requestAnimationFrame(() => window.print())
+    return () => window.cancelAnimationFrame(frame)
+  }, [printRequest])
+
   return (
-    <div className='id-card-print-root space-y-4'>
-      <EmployeeIdCardFace employee={employee} />
-      <IdCardActions employee={employee} />
+    <div
+      className='id-card-print-root space-y-4'
+      data-print-side={printRequest?.side ?? 'front'}
+    >
+      <EmployeeIdCardFace employee={employee} className='id-card-front-face' />
+      <EmployeeIdCardBackFace
+        employee={employee}
+        className='id-card-back-face hidden'
+      />
+      <IdCardActions
+        employee={employee}
+        onPrint={(side) => setPrintRequest({ side })}
+      />
     </div>
+  )
+}
+
+export function IdCardPrintMenu({
+  children,
+  onPrint,
+  disabled,
+  size,
+  variant,
+}: {
+  children: ReactNode
+  onPrint: (side: IdCardPrintSide) => void
+  disabled?: boolean
+  size?: 'sm' | 'default'
+  variant?: 'outline' | 'default'
+}) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button disabled={disabled} size={size} variant={variant}>
+          {children}
+          <ChevronDown className='size-4' />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='end'>
+        <DropdownMenuItem onSelect={() => onPrint('front')}>
+          <Printer /> Cetak Depan
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onPrint('back')}>
+          <Printer /> Cetak Belakang
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function EmployeeIdCardBackFace({
+  employee,
+  className,
+}: {
+  employee: IdCardEmployee
+  className?: string
+}) {
+  return (
+    <article
+      aria-label={`Belakang ID Card ${employee.employeeNumber}`}
+      className={cn(
+        'employee-id-card employee-id-card-back relative flex h-[85.6mm] w-[54mm] shrink-0 flex-col items-center justify-center gap-[3mm] overflow-hidden rounded-[3.2mm] border border-primary/30 bg-white px-[2mm] text-center text-slate-900',
+        className
+      )}
+    >
+      <EmployeeDecoration />
+      <QRCodeSVG
+        value={machineReadablePayload(employee)}
+        size={186}
+        level='M'
+        marginSize={4}
+        bgColor='#ffffff'
+        fgColor='#0E2459'
+        className='relative z-10 h-[49mm] w-[49mm] shrink-0 rounded-[1mm]'
+        aria-label={`QR belakang ${employee.employeeNumber}`}
+      />
+      <p className='relative z-10 w-full text-[11px] leading-tight font-bold tracking-wide break-words text-primary'>
+        {employee.employeeNumber}
+      </p>
+    </article>
   )
 }
 
@@ -26,12 +117,8 @@ export function EmployeeIdCardFace({
   className?: string
 }) {
   const training = employee.employeeType === 'TRAINING'
-  const photoUrl = employeePhotoUrl(employee)
+  const photoUrl = training ? undefined : employeePhotoUrl(employee)
   const qrPayload = machineReadablePayload(employee)
-  const role = employee.productionSection || employee.position || 'Karyawan'
-  const secondaryRole = employee.productionSection
-    ? employee.productionModule
-    : undefined
 
   return (
     <article
@@ -67,7 +154,13 @@ export function EmployeeIdCardFace({
           </div>
         </div>
 
-        {training ? (
+        {photoUrl ? (
+          <img
+            src={photoUrl}
+            alt={`Foto ${employee.fullName}`}
+            className='mt-2 h-[104px] w-[140px] shrink-0 object-contain object-bottom'
+          />
+        ) : training ? (
           <div className='mt-4'>
             <p className='text-[24px] leading-none font-black tracking-[0.16em] text-primary uppercase'>
               Training
@@ -78,43 +171,32 @@ export function EmployeeIdCardFace({
           </div>
         ) : (
           <div className='mt-2 flex size-[76px] items-center justify-center overflow-hidden rounded-full border-[3px] border-white bg-primary text-white shadow-sm'>
-            {photoUrl ? (
-              <img
-                src={photoUrl}
-                alt={`Foto ${employee.fullName}`}
-                className='size-full object-cover'
-              />
-            ) : (
-              <span className='text-2xl font-bold'>
-                {getInitials(employee.fullName)}
-              </span>
-            )}
+            <span className='text-2xl font-bold'>
+              {getInitials(employee.fullName)}
+            </span>
           </div>
         )}
 
-        <div className={cn('w-full min-w-0', training ? 'mt-5' : 'mt-2')}>
+        <div
+          className={cn(
+            'w-full min-w-0',
+            training && !photoUrl ? 'mt-5' : 'mt-2'
+          )}
+        >
           <h2
             className='line-clamp-2 text-[14px] leading-[1.05] font-bold text-primary uppercase'
             title={employee.fullName}
           >
             {employee.fullName}
           </h2>
-          <p className='mt-1 line-clamp-2 text-[9px] leading-tight font-medium text-slate-600'>
-            {role}
-          </p>
-          {secondaryRole && (
-            <p className='truncate text-[8px] text-slate-500'>
-              {secondaryRole}
-            </p>
-          )}
         </div>
 
         <div className='mt-2 w-full'>
           <p className='text-[11px] leading-none font-bold tracking-wide text-primary'>
             {employee.employeeNumber}
           </p>
-          <p className='mt-1 text-[8px] font-medium text-slate-500'>
-            Site {employee.site} · {APP_NAME}
+          <p className='mt-1 line-clamp-2 text-[8px] font-medium text-slate-500'>
+            {idCardSiteCaption(employee)}
           </p>
         </div>
 
@@ -185,7 +267,13 @@ function TrainingDecoration() {
   )
 }
 
-function IdCardActions({ employee }: { employee: IdCardEmployee }) {
+function IdCardActions({
+  employee,
+  onPrint,
+}: {
+  employee: IdCardEmployee
+  onPrint: (side: IdCardPrintSide) => void
+}) {
   const qrContainerRef = useRef<HTMLDivElement>(null)
   const qrPayload = machineReadablePayload(employee)
 
@@ -194,7 +282,8 @@ function IdCardActions({ employee }: { employee: IdCardEmployee }) {
       const qrSource = qrContainerRef.current?.querySelector('svg')
       if (!qrSource) throw new Error('QR belum siap.')
       const logo = SHOW_APP_LOGO ? await imageToDataUrl(APP_LOGO_SRC) : ''
-      const photoUrl = employeePhotoUrl(employee)
+      const training = employee.employeeType === 'TRAINING'
+      const photoUrl = training ? undefined : employeePhotoUrl(employee)
       const photo = photoUrl
         ? await imageToDataUrl(photoUrl).catch(() => '')
         : ''
@@ -203,12 +292,10 @@ function IdCardActions({ employee }: { employee: IdCardEmployee }) {
       qr.setAttribute('y', '535')
       qr.setAttribute('width', '210')
       qr.setAttribute('height', '210')
-      const training = employee.employeeType === 'TRAINING'
-      const role = employee.productionSection || employee.position || 'Karyawan'
-      const photoMarkup = training
-        ? ''
-        : photo
-          ? `<image href="${photo}" x="175" y="115" width="190" height="190" preserveAspectRatio="xMidYMid slice" clip-path="url(#photoClip)"/>`
+      const photoMarkup = photo
+        ? `<image href="${photo}" x="123" y="110" width="294" height="272" preserveAspectRatio="xMidYMax meet"/>`
+        : training
+          ? ''
           : `<circle cx="270" cy="210" r="95" fill="#0E2459"/><text x="270" y="232" text-anchor="middle" font-family="Arial" font-size="64" font-weight="700" fill="#ffffff">${escapeXml(getInitials(employee.fullName))}</text>`
       const decoration = training
         ? `<rect width="540" height="856" fill="#ffffff"/><rect width="540" height="15" fill="#2B902E"/><path d="M540 0v198c-72 21-135 13-190-24-50-34-104-43-162-27C278 49 395 0 540 0Z" fill="#0E2459" fill-opacity=".055"/><line x1="54" y1="820" x2="486" y2="820" stroke="#0E2459" stroke-opacity=".18"/>`
@@ -219,18 +306,16 @@ function IdCardActions({ employee }: { employee: IdCardEmployee }) {
           : employee.fullName.length > 18
             ? 26
             : 31
-      const identityY = training ? 265 : 360
+      const identityY = photo ? 412 : training ? 265 : 360
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="540" height="856" viewBox="0 0 540 856">
-        <defs><clipPath id="photoClip"><circle cx="270" cy="210" r="95"/></clipPath></defs>
         ${decoration}
         ${SHOW_APP_LOGO ? `<rect x="28" y="28" width="76" height="76" rx="38" fill="#ffffff" stroke="#dbe3ef"/><image href="${logo}" x="38" y="38" width="56" height="56" preserveAspectRatio="xMidYMid meet"/>` : ''}
         <text x="500" y="76" text-anchor="end" font-family="Arial" font-size="18" font-weight="700" letter-spacing="3" fill="${training ? '#0E2459' : '#ffffff'}">${training ? 'TRAINING' : 'KARYAWAN'}</text>
-        ${training ? '<text x="270" y="180" text-anchor="middle" font-family="Arial" font-size="58" font-weight="900" letter-spacing="9" fill="#0E2459">TRAINING</text><text x="270" y="215" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" letter-spacing="5" fill="#2B902E">KARTU IDENTITAS</text>' : ''}
+        ${training && !photo ? '<text x="270" y="180" text-anchor="middle" font-family="Arial" font-size="58" font-weight="900" letter-spacing="9" fill="#0E2459">TRAINING</text><text x="270" y="215" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" letter-spacing="5" fill="#2B902E">KARTU IDENTITAS</text>' : ''}
         ${photoMarkup}
         <text x="270" y="${identityY}" text-anchor="middle" font-family="Arial" font-size="${nameFontSize}" font-weight="700" fill="#0E2459">${escapeXml(employee.fullName.toUpperCase())}</text>
-        <text x="270" y="${identityY + 40}" text-anchor="middle" font-family="Arial" font-size="21" fill="#475569">${escapeXml(role)}</text>
-        <text x="270" y="${identityY + 82}" text-anchor="middle" font-family="Arial" font-size="25" font-weight="700" fill="#0E2459">${escapeXml(employee.employeeNumber)}</text>
-        <text x="270" y="${identityY + 112}" text-anchor="middle" font-family="Arial" font-size="16" fill="#64748b">Site ${escapeXml(employee.site)} · ${APP_NAME}</text>
+        <text x="270" y="${identityY + 42}" text-anchor="middle" font-family="Arial" font-size="25" font-weight="700" fill="#0E2459">${escapeXml(employee.employeeNumber)}</text>
+        <text x="270" y="${identityY + 72}" text-anchor="middle" font-family="Arial" font-size="16" fill="#64748b">${escapeXml(idCardSiteCaption(employee))}</text>
         ${qr.outerHTML}
         <text x="270" y="772" text-anchor="middle" font-family="monospace" font-size="13" fill="#64748b">${escapeXml(qrPayload)}</text>
       </svg>`
@@ -254,15 +339,22 @@ function IdCardActions({ employee }: { employee: IdCardEmployee }) {
         <QRCodeSVG value={qrPayload} size={200} level='M' marginSize={0} />
       </div>
       <div className='id-card-actions flex flex-wrap justify-center gap-2'>
-        <Button variant='outline' onClick={() => window.print()}>
+        <IdCardPrintMenu variant='outline' onPrint={onPrint}>
           <Printer /> Cetak ID card
-        </Button>
+        </IdCardPrintMenu>
         <Button onClick={() => void download()}>
           <Download /> Unduh SVG
         </Button>
       </div>
     </>
   )
+}
+
+function idCardSiteCaption(employee: IdCardEmployee) {
+  const site = employee.site.charAt(0) + employee.site.slice(1).toLowerCase()
+  return [`Site ${site}`, employee.productionSection]
+    .filter(Boolean)
+    .join(' - ')
 }
 
 function machineReadablePayload(employee: IdCardEmployee) {

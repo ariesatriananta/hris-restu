@@ -29,16 +29,20 @@ import {
   useEmployeeLookups,
   useSaveContract,
   useSaveDocument,
+  useScheduledMutations,
 } from '../data/queries'
 import type {
   EmployeeContract,
   EmployeeDocument,
   MockFileAttachment,
+  ScheduledEmployeeMutation,
 } from '../domain'
 import {
   contractTypeRequiresEndDate,
   isSelectableContractType,
 } from '../employee-contract-policy'
+import { canPrepareScheduledPkwt } from '../scheduled-contract-transition'
+import { formatDate } from '../utils'
 import { EmployeeDocumentPreview } from './employee-document-preview'
 import { EmployeePicker } from './employee-picker'
 import { FormActionBar } from './form-action-bar'
@@ -83,12 +87,14 @@ export function EmployeeRecordFormPage({
   recordUid,
   employeeUid,
   renewFromContractUid,
+  mutationUid,
   returnTo,
 }: {
   kind: 'contract' | 'document'
   recordUid?: string
   employeeUid?: string
   renewFromContractUid?: string
+  mutationUid?: string
   returnTo?: string
 }) {
   const navigate = useNavigate()
@@ -107,10 +113,25 @@ export function EmployeeRecordFormPage({
   const document = useDocument(
     kind === 'document' && recordUid ? recordUid : ''
   )
+  const schedules = useScheduledMutations(
+    mutationUid ? (employeeUid ?? '') : ''
+  )
+  const transitionEmployee = useEmployee(mutationUid ? (employeeUid ?? '') : '')
+  const transition = schedules.data?.find(
+    (item) =>
+      item.uid === mutationUid &&
+      canPrepareScheduledPkwt(item) &&
+      transitionEmployee.data?.employeeType === 'TRAINING'
+  )
   const isLoading =
     (Boolean(recordUid) &&
       (kind === 'contract' ? contract.isPending : document.isPending)) ||
-    Boolean(renewFromContractUid && renewalSource.isPending)
+    Boolean(renewFromContractUid && renewalSource.isPending) ||
+    Boolean(
+      mutationUid &&
+      employeeUid &&
+      (schedules.isPending || transitionEmployee.isPending)
+    )
   const failed =
     (Boolean(recordUid) &&
       (kind === 'contract' ? contract.isError : document.isError)) ||
@@ -119,11 +140,16 @@ export function EmployeeRecordFormPage({
   if (
     failed ||
     (recordUid && !(kind === 'contract' ? contract.data : document.data)) ||
-    (renewFromContractUid && !renewalSource.data)
+    (renewFromContractUid && !renewalSource.data) ||
+    (mutationUid && (!employeeUid || schedules.isError || !transition))
   )
     return (
       <Main>
-        <p>Data tidak ditemukan.</p>
+        <p>
+          {mutationUid
+            ? 'Jadwal mutasi Borongan tidak tersedia. Periksa kembali status jadwal sebelum menyiapkan PKWT.'
+            : 'Data tidak ditemukan.'}
+        </p>
         <Button className='mt-3' asChild>
           <a href={listReturnTo}>Kembali</a>
         </Button>
@@ -134,8 +160,13 @@ export function EmployeeRecordFormPage({
       record={contract.data}
       employeeUid={employeeUid ?? renewalSource.data?.employeeUid}
       renewalSource={renewalSource.data}
+      transition={transition}
       onBack={() => goBack()}
-      onSaved={() => goBack(true)}
+      onSaved={() =>
+        transition
+          ? void navigate({ to: '/karyawan/pkwt-dokumen', ignoreBlocker: true })
+          : goBack(true)
+      }
     />
   ) : (
     <DocumentForm
@@ -151,12 +182,14 @@ function ContractForm({
   record,
   employeeUid,
   renewalSource,
+  transition,
   onBack,
   onSaved,
 }: {
   record?: EmployeeContract
   employeeUid?: string
   renewalSource?: EmployeeContract
+  transition?: ScheduledEmployeeMutation
   onBack: () => void
   onSaved: () => void
 }) {
@@ -170,12 +203,17 @@ function ContractForm({
     !record && renewalSource?.endDate
       ? addDaysToInput(renewalSource.endDate, 1)
       : ''
-  const initialStartDate = record?.startDate?.slice(0, 10) ?? renewalStartDate
+  const initialStartDate =
+    record?.startDate?.slice(0, 10) ??
+    transition?.effectiveFrom ??
+    renewalStartDate
   const initialEndDate =
     record?.endDate?.slice(0, 10) ??
-    (renewalStartDate ? calculateContractEndDate(renewalStartDate, 12) : '')
+    (transition || renewalStartDate
+      ? calculateContractEndDate(initialStartDate, 12)
+      : '')
   const [contractPeriod, setContractPeriod] = useState<ContractPeriod>(() =>
-    renewalSource
+    renewalSource || transition
       ? '12'
       : deriveContractPeriod(record?.startDate, record?.endDate)
   )
@@ -271,9 +309,11 @@ function ContractForm({
       toast.success(
         record
           ? 'Kontrak diperbarui.'
-          : renewalSource
-            ? 'Kontrak perpanjangan ditambahkan.'
-            : 'Kontrak ditambahkan.'
+          : transition
+            ? 'Draft PKWT ditambahkan. Aktifkan/jadwalkan kontrak dari daftar Kontrak agar berlaku pada tanggal mutasi.'
+            : renewalSource
+              ? 'Kontrak perpanjangan ditambahkan.'
+              : 'Kontrak ditambahkan.'
       )
       form.reset(value)
       onSaved()
@@ -313,6 +353,19 @@ function ContractForm({
         className='grid gap-4 pb-24 sm:grid-cols-2'
         onSubmit={form.handleSubmit(submit)}
       >
+        {transition && (
+          <Alert className='sm:col-span-2'>
+            <AlertDescription>
+              PKWT untuk mutasi Borongan mulai{' '}
+              {formatDate(transition.effectiveFrom)}. Penempatan tujuan:{' '}
+              {transition.site} · {transition.position ?? '—'} ·{' '}
+              {transition.department ?? '—'}. Profil karyawan tetap mengikuti
+              penempatan saat ini sampai tanggal efektif. Setelah draft
+              disimpan, aktifkan/jadwalkan PKWT dari daftar Kontrak agar
+              transisi dapat diterapkan otomatis.
+            </AlertDescription>
+          </Alert>
+        )}
         <EmployeePicker
           value={selectedEmployeeUid}
           onChange={(v) =>
@@ -334,7 +387,11 @@ function ContractForm({
         <Native
           label='Jenis kontrak'
           values={(lookups.data?.contractTypes ?? [])
-            .filter((item) => isSelectableContractType(item.code))
+            .filter(
+              (item) =>
+                isSelectableContractType(item.code) &&
+                (!transition || item.code === 'PKWT')
+            )
             .map((item) => ({ value: item.code, label: item.name }))}
           disabled={
             lookups.isPending ||
@@ -355,6 +412,7 @@ function ContractForm({
           error={form.formState.errors.startDate?.message}
           value={startDate}
           disabled={
+            Boolean(transition) ||
             isActiveContract ||
             Boolean(selectedEmployeeUid && employeeContracts.isPending)
           }

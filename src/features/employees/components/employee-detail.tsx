@@ -43,6 +43,7 @@ import {
 } from '../data/queries'
 import type { EmployeeDocument } from '../domain'
 import { educationLevelLabel } from '../education-level'
+import { canPrepareScheduledPkwt } from '../scheduled-contract-transition'
 import {
   contractStatusBadgeClassName,
   contractStatusBadgeVariant,
@@ -433,6 +434,26 @@ export function EmployeeDetail({
                             {item.failureReason}
                           </p>
                         )}
+                        {data.employeeType === 'TRAINING' &&
+                          canPrepareScheduledPkwt(item) && (
+                            <Button
+                              variant='outline'
+                              size='sm'
+                              className='mt-2'
+                              asChild
+                            >
+                              <Link
+                                to='/karyawan/pkwt/tambah'
+                                search={{
+                                  employeeUid,
+                                  mutationUid: item.uid,
+                                  returnTo: currentListReturnTo(),
+                                }}
+                              >
+                                Siapkan PKWT
+                              </Link>
+                            </Button>
+                          )}
                       </div>
                     ))}
                   </div>
