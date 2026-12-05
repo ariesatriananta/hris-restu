@@ -51,6 +51,25 @@ describe('Employee list production filters', () => {
     mocks.auth.siteAccess = ['JEPARA']
   })
 
+  it('uses the same Pocokan filter for count and page, preserving site access', async () => {
+    mocks.query.mockResolvedValueOnce([[{ total: 0 }]]).mockResolvedValueOnce([[]])
+    expect((await request('isPocokan=false')).status).toBe(200)
+    for (const [sql, parameters] of mocks.query.mock.calls) {
+      expect(sql).toContain('e.is_pocokan=?')
+      expect(sql).toContain('s.code IN (?)')
+      expect(parameters.slice(0, 2)).toEqual([0, 'JEPARA'])
+    }
+  })
+
+  it('treats both Pocokan options as all and rejects invalid values before querying', async () => {
+    mocks.query.mockResolvedValueOnce([[{ total: 0 }]]).mockResolvedValueOnce([[]])
+    expect((await request('isPocokan=true,false')).status).toBe(200)
+    expect(mocks.query.mock.calls[0][0]).not.toContain('e.is_pocokan=?')
+    mocks.query.mockClear()
+    expect((await request('isPocokan=oops')).status).toBe(422)
+    expect(mocks.query).not.toHaveBeenCalled()
+  })
+
   it('menerapkan UID modul/bagian yang sama ke count dan daftar beserta scope site', async () => {
     mocks.query.mockResolvedValueOnce([[{ total: 0 }]]).mockResolvedValueOnce([[]])
     const response = await request('site=JEPARA&productionModule=module-a,module-b&productionSection=section-a&page=2&pageSize=50')

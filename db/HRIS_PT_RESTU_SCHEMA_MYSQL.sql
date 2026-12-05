@@ -463,6 +463,8 @@ CREATE TABLE contract_types (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE employees (
+  is_pocokan TINYINT(1) NOT NULL DEFAULT 0,
+  origin_factory VARCHAR(150) NULL,
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   uid CHAR(36) NOT NULL,
   employee_number VARCHAR(50) NOT NULL,

@@ -14,7 +14,7 @@ export const employeeExportColumns = [
   ['emergencyContactPhone', 'Nomor HP Kontak Darurat'], ['emergencyContactRelation', 'Hubungan Kontak Darurat'],
   ['site', 'Site'], ['department', 'Departemen'], ['position', 'Jabatan'], ['workGroup', 'Kelompok Kerja'],
   ['productionModule', 'Modul Produksi'], ['productionSection', 'Bagian Produksi'],
-  ['employeeType', 'Jenis Karyawan'], ['employeeStatus', 'Status Karyawan'], ['joinDate', 'Tanggal Bergabung'],
+  ['employeeType', 'Jenis Karyawan'], ['isPocokan', 'Karyawan Pocokan'], ['originFactory', 'Asal Pabrik'], ['employeeStatus', 'Status Karyawan'], ['joinDate', 'Tanggal Bergabung'],
   ['joinDateTraining', 'Mulai Training'], ['joinDateBorong', 'Mulai Borongan'], ['permanentDate', 'Tanggal Pengangkatan Tetap'],
   ['resignDate', 'Tanggal Resign'], ['resignReason', 'Alasan Resign'],
   ['bpjsHealthNumber', 'Nomor BPJS Kesehatan'], ['bpjsEmploymentNumber', 'Nomor BPJS Ketenagakerjaan'],
@@ -52,7 +52,7 @@ export function buildEmployeeWorkbook(rows: Record<string, unknown>[], filters: 
       if (dateFields.has(key)) {
         values[key] = /^\d{4}-\d{2}-\d{2}$/.test(String(raw)) ? new Date(`${raw}T00:00:00Z`) : null
       } else {
-        const value = key === 'notes' ? employeeNotesForDisplay(raw) : key === 'educationLevel' ? educationLevelLabel(raw)
+        const value = key === 'isPocokan' ? (raw === true || raw === 1 ? 'Ya' : 'Tidak') : key === 'originFactory' ? (source.isPocokan === true || source.isPocokan === 1 ? raw : '') : key === 'notes' ? employeeNotesForDisplay(raw) : key === 'educationLevel' ? educationLevelLabel(raw)
           : labelFields.has(key) ? labels[String(raw)] ?? raw : raw
         values[key] = safeSpreadsheetText(value)
       }
@@ -67,8 +67,9 @@ export function buildEmployeeWorkbook(rows: Record<string, unknown>[], filters: 
   const info = workbook.addWorksheet('Info Export')
   info.columns = [{ width: 30 }, { width: 100 }]
   const timestamp = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'long', timeStyle: 'medium' }).format(generatedAt)
-  const filterNames: Record<string, string> = { query: 'Pencarian', site: 'Site', employeeType: 'Jenis Karyawan', employeeStatus: 'Status Karyawan', productionModule: 'Modul Produksi', productionSection: 'Bagian Produksi' }
+  const filterNames: Record<string, string> = { isPocokan: 'Karyawan Pocokan', query: 'Pencarian', site: 'Site', employeeType: 'Jenis Karyawan', employeeStatus: 'Status Karyawan', productionModule: 'Modul Produksi', productionSection: 'Bagian Produksi' }
   const filterValue = (key: string, value: unknown) => {
+    if (key === 'isPocokan') return String(value).split(',').map(flag => flag === 'true' ? 'Ya' : 'Tidak').join(', ')
     if (key === 'productionModule' || key === 'productionSection') {
       const names = [...new Set(rows.map(row => row[key]).filter(Boolean))]
       return names.length ? names.join(', ') : 'Filter dipilih; tidak ada hasil.'

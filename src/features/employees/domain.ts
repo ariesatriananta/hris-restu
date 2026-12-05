@@ -74,6 +74,8 @@ export interface Employee {
   barcode: string
   fullName: string
   nickname?: string
+  isPocokan?: boolean
+  originFactory?: string | null
   employeeType: EmployeeTypeCode
   employeeStatus: EmployeeStatusCode
   site: SiteCode
@@ -553,6 +555,7 @@ export interface ScheduledEmployeeStatusChange {
   appliedAt?: string
 }
 export interface EmployeeListParams {
+  isPocokan?: ('true' | 'false')[]
   query?: string
   site?: SiteCode | SiteCode[] | 'ALL'
   employeeType?: EmployeeTypeCode | EmployeeTypeCode[] | 'ALL'

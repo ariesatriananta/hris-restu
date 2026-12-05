@@ -27,15 +27,28 @@ describe('EmployeeForm', () => {
       gender: 'MALE',
       educationLevel: 'SENIOR_SECONDARY',
     } satisfies Employee
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
     const screen = await render(
       <QueryClientProvider client={client}>
-        <EmployeeForm employee={employee} onSubmit={onSubmit} onCancel={() => {}} disableLookupQuery />
+        <EmployeeForm
+          employee={employee}
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          disableLookupQuery
+        />
       </QueryClientProvider>
     )
-    await expect.element(screen.getByLabelText('Tanggal bergabung')).toHaveValue('')
-    await userEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }))
-    await expect.element(screen.getByText('Tanggal bergabung wajib diisi.')).toBeVisible()
+    await expect
+      .element(screen.getByLabelText('Tanggal bergabung'))
+      .toHaveValue('')
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Simpan perubahan' })
+    )
+    await expect
+      .element(screen.getByText('Tanggal bergabung wajib diisi.'))
+      .toBeVisible()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -109,6 +122,7 @@ describe('EmployeeForm', () => {
       kecamatan: 'PECANGAAN',
       email: 'karyawan.fiktif@example.test',
       educationLevel: 'SENIOR_SECONDARY',
+      isPocokan: false,
     })
   })
 
@@ -179,3 +193,62 @@ describe('EmployeeForm', () => {
       .toBeVisible()
   })
 })
+
+it.each([false, true])(
+  'saves Pocokan metadata and keeps Borongan placement unchanged: clear=%s',
+  async (clear) => {
+    const onSubmit = vi.fn()
+    const employee: Employee = {
+      uid: 'synthetic-pocokan',
+      employeeNumber: 'SYNTH-001',
+      barcode: 'SYNTH-001',
+      fullName: 'Dummy Pocokan',
+      site: 'JEPARA',
+      employeeType: 'BORONGAN',
+      employeeStatus: 'ACTIVE',
+      gender: 'MALE',
+      joinDate: '2026-12-06',
+      educationLevel: 'SENIOR_SECONDARY',
+      productionModuleUid: 'synthetic-module',
+      productionModuleSectionUid: 'synthetic-section',
+      isPocokan: true,
+      originFactory: 'Pabrik Dummy',
+    }
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <EmployeeForm
+          employee={employee}
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          disableLookupQuery
+        />
+      </QueryClientProvider>
+    )
+    await expect
+      .element(screen.getByLabelText('Karyawan Pocokan'))
+      .toHaveValue('true')
+    await expect
+      .element(screen.getByLabelText('Asal Pabrik (opsional)'))
+      .toHaveValue('Pabrik Dummy')
+    if (clear) {
+      await screen.getByLabelText('Karyawan Pocokan').selectOptions('false')
+      await expect
+        .element(screen.getByLabelText('Asal Pabrik (opsional)'))
+        .not.toBeInTheDocument()
+    } else {
+      await screen.getByLabelText('Asal Pabrik (opsional)').fill('')
+    }
+    await screen.getByRole('button', { name: 'Simpan perubahan' }).click()
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      employeeType: 'BORONGAN',
+      employeeStatus: 'ACTIVE',
+      isPocokan: !clear,
+    })
+    expect(onSubmit.mock.calls[0][0].originFactory).toBe(clear ? undefined : '')
+    client.clear()
+  }
+)

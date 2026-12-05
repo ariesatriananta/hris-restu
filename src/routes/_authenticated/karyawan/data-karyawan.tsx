@@ -7,6 +7,7 @@ export const Route = createFileRoute('/_authenticated/karyawan/data-karyawan')({
     page: z.number().int().positive().optional(),
     pageSize: z.number().int().min(1).max(500).optional(),
     filter: z.string().optional(),
+    isPocokan: z.array(z.enum(['true', 'false'])).optional(),
     site: z.array(z.enum(['JEPARA', 'SEMARANG', 'KLATEN'])).optional(),
     productionModule: z.array(z.string().uuid()).optional(),
     productionSection: z.array(z.string().uuid()).optional(),

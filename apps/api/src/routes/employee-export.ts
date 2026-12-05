@@ -1,3 +1,4 @@
+import { pocokanFilter } from '../lib/employee-pocokan.js'
 import { Router } from 'express'
 import type { RowDataPacket } from 'mysql2'
 import { z } from 'zod'
@@ -9,6 +10,7 @@ import { googleDriveDocument } from '../lib/google-drive-document.js'
 import { requirePermission, type AuthContext } from '../middleware/authenticate.js'
 
 const filterInput = z.object({
+  isPocokan: z.string().optional(),
   query: z.string().max(200).optional(), site: z.string().max(200).optional(), employeeType: z.string().max(200).optional(),
   employeeStatus: z.string().max(200).optional(), productionModule: z.string().max(20_000).optional(), productionSection: z.string().max(20_000).optional(),
 })
@@ -30,8 +32,10 @@ employeeExportRouter.get('/export.xlsx', requirePermission('employees.view'), as
       const values = input[key as keyof typeof input]?.split(',').filter(Boolean)
       if (values?.length) { where.push(`${column} IN (${values.map(() => '?').join(',')})`); parameters.push(...values) }
     }
+    const pocokan = pocokanFilter.parse(input.isPocokan)
+    if (pocokan.length === 1) { where.push('e.is_pocokan=?'); parameters.push(pocokan[0] === 'true' ? 1 : 0) }
     const [rows] = await pool.query<RowDataPacket[]>(
-      `SELECT e.employee_number employeeNumber,e.barcode,e.full_name fullName,e.nickname,e.gender,
+      `SELECT e.employee_number employeeNumber,e.barcode,e.full_name fullName,e.nickname,e.is_pocokan isPocokan,e.origin_factory originFactory,e.gender,
         e.national_id_number nationalIdNumber,e.family_card_number familyCardNumber,e.birth_place birthPlace,
         DATE_FORMAT(e.birth_date,'%Y-%m-%d') birthDate,e.marital_status maritalStatus,e.religion,e.education_level educationLevel,
         e.address,e.rtrw,e.kelurahan,e.kecamatan,e.city,e.province,e.postal_code postalCode,e.phone,e.email,

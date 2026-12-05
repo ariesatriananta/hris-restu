@@ -25,6 +25,19 @@ async function request(query = '', permissions = ['employees.view'], roles = ['H
   } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
 }
 beforeEach(() => vi.resetAllMocks())
+it('exports Pocokan labels and factory with the same site-scoped filter as the list', async () => {
+  db.query.mockResolvedValue([[{ fullName: 'Synthetic employee', isPocokan: 1, originFactory: 'Synthetic factory' }]])
+  const response = await request('?isPocokan=true')
+  expect(response.status).toBe(200)
+  expect(db.query.mock.calls[0][0]).toContain('e.is_pocokan=?')
+  expect(db.query.mock.calls[0][1]).toEqual(['JEPARA', 1, EMPLOYEE_EXPORT_MAX_ROWS + 1])
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(response.bytes.buffer.slice(response.bytes.byteOffset, response.bytes.byteOffset + response.bytes.byteLength) as ArrayBuffer)
+  const sheet = workbook.getWorksheet('Data Karyawan')!
+  const headers = sheet.getRow(1).values as string[]
+  expect(sheet.getRow(2).getCell(headers.indexOf('Karyawan Pocokan')).value).toBe('Ya')
+  expect(sheet.getRow(2).getCell(headers.indexOf('Asal Pabrik')).value).toBe('Synthetic factory')
+})
 it('requires employee view permission and site access before querying personal data', async () => {
   expect((await request('', [])).status).toBe(403)
   expect((await request('', ['employees.view'], ['HR'], [])).status).toBe(403)

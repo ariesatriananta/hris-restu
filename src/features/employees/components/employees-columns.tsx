@@ -39,6 +39,11 @@ export function createEmployeeColumns(
           >
             {row.original.fullName}
           </Link>
+          {row.original.isPocokan && (
+            <Badge variant='secondary' className='ms-2'>
+              Pocokan
+            </Badge>
+          )}
           <p className='text-[11px] leading-3 text-muted-foreground'>
             {row.original.employeeNumber} · {row.original.barcode}
           </p>

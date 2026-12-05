@@ -37,6 +37,12 @@ const schema = z
   .object({
     fullName: z.string().min(2, 'Nama lengkap wajib diisi.'),
     nickname: optionalText,
+    isPocokan: z.boolean(),
+    originFactory: z
+      .string()
+      .trim()
+      .max(150, 'Maksimal 150 karakter.')
+      .optional(),
     employeeType: z.enum(['BORONGAN', 'HARIAN', 'TRAINING', 'BULANAN']),
     employeeStatus: z.enum(['ACTIVE', 'RESIGNED', 'INACTIVE', 'LEAVE']),
     site: z.enum(['JEPARA', 'SEMARANG', 'KLATEN']),
@@ -218,6 +224,8 @@ export function EmployeeForm({
     defaultValues: {
       fullName: initial?.fullName ?? '',
       nickname: initial?.nickname ?? '',
+      isPocokan: initial?.isPocokan ?? false,
+      originFactory: initial?.originFactory ?? '',
       employeeType: initial?.employeeType ?? 'BORONGAN',
       employeeStatus: initial?.employeeStatus ?? 'INACTIVE',
       site: initial?.site ?? 'JEPARA',
@@ -305,6 +313,10 @@ export function EmployeeForm({
         {
           fullName: values.fullName.trim(),
           nickname: empty(values.nickname),
+          isPocokan: values.isPocokan,
+          originFactory: values.isPocokan
+            ? values.originFactory?.trim() || ''
+            : undefined,
           ...lockedPlacement,
           joinDate: values.joinDate,
           permanentDate: empty(values.permanentDate),
@@ -401,7 +413,9 @@ export function EmployeeForm({
           <Input
             type={type}
             inputMode={name === 'rtrw' ? 'numeric' : undefined}
-            maxLength={name === 'rtrw' ? 7 : undefined}
+            maxLength={
+              name === 'rtrw' ? 7 : name === 'originFactory' ? 150 : undefined
+            }
             placeholder={name === 'rtrw' ? '001/002' : undefined}
             {...registration}
             onChange={formatFieldOnChange(name, registration.onChange)}
@@ -417,6 +431,7 @@ export function EmployeeForm({
       onChange: formatFieldOnChange(name, registration.onChange),
     }
   }
+  const isPocokan = useWatch({ control: form.control, name: 'isPocokan' })
   const selectedSite = useWatch({ control: form.control, name: 'site' })
   const selectedEmployeeType = useWatch({
     control: form.control,
@@ -514,6 +529,33 @@ export function EmployeeForm({
             </Field>
             {textField('fullName', 'Nama lengkap')}
             {textField('nickname', 'Nama panggilan')}
+            <Field
+              label='Karyawan Pocokan'
+              error={form.formState.errors.isPocokan?.message}
+            >
+              <select
+                aria-label='Karyawan Pocokan'
+                className='h-9 rounded-md border bg-background px-3'
+                value={isPocokan ? 'true' : 'false'}
+                onChange={(event) => {
+                  const value = event.target.value === 'true'
+                  form.setValue('isPocokan', value, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                  if (!value)
+                    form.setValue('originFactory', '', {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    })
+                }}
+              >
+                <option value='false'>Tidak</option>
+                <option value='true'>Ya</option>
+              </select>
+            </Field>
+            {isPocokan && textField('originFactory', 'Asal Pabrik (opsional)')}
+
             {select(
               'employeeType',
               'Jenis karyawan',
@@ -826,7 +868,7 @@ function FormDatePicker({
   return (
     <DatePicker
       disabled={disabled}
-      selected={dateFromInput(value)}
+      selected={dateFromInput(typeof value === 'string' ? value : undefined)}
       onSelect={(date) =>
         setValue(name, dateToInput(date), {
           shouldDirty: true,

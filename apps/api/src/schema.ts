@@ -1,4 +1,4 @@
-import { bigint, date, datetime, int, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core'
+import { boolean, bigint, date, datetime, int, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core'
 
 const audit = {
   createdAt: datetime('created_at', { mode: 'date', fsp: 3 }).notNull(),
@@ -32,6 +32,8 @@ export const cronRuns = mysqlTable('cron_runs', {
   finishedAt: datetime('finished_at', { mode: 'date', fsp: 3 }),
 }, (table) => [uniqueIndex('uq_cron_runs_uid').on(table.uid)])
 export const employees = mysqlTable('employees', {
+  isPocokan: boolean('is_pocokan').notNull().default(false),
+  originFactory: varchar('origin_factory', { length: 150 }),
   id: bigint('id', { mode: 'number', unsigned: true }).primaryKey().autoincrement(),
   uid: varchar('uid', { length: 36 }).notNull(),
   rtrw: varchar('rtrw', { length: 7 }),

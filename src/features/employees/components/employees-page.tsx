@@ -62,6 +62,7 @@ export function EmployeesPage({
       session?.user.roles.includes('SUPER_ADMIN') === true)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const params: EmployeeListParams = {
+    isPocokan: Array.isArray(search.isPocokan) ? search.isPocokan : undefined,
     query: typeof search.filter === 'string' ? search.filter : undefined,
     site: Array.isArray(search.site) ? search.site : undefined,
     employeeType: Array.isArray(search.employeeType)

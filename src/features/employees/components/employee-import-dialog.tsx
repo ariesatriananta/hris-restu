@@ -204,6 +204,9 @@ export function EmployeeImportDialog({
       ['2. Header bertanda * wajib diisi. Header tanpa * bersifat opsional.'],
       ['3. EMPLOYEE_TYPE: BORONGAN, HARIAN, BULANAN, atau TRAINING.'],
       [
+        'IS_POCOKAN opsional: Ya/Tidak (true/false atau 1/0 juga diterima). Kosong berarti Tidak. ORIGIN_FACTORY opsional dan hanya disimpan jika Pocokan Ya.',
+      ],
+      [
         '4. DEPARTMENT_CODE, POSITION_CODE, PRODUCTION_MODULE_CODE, dan PRODUCTION_SECTION_CODE wajib sesuai kode pada sheet Referensi.',
       ],
       [

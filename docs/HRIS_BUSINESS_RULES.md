@@ -14,6 +14,14 @@ Project ini adalah HRIS internal PT Restu Sejati Inti Abadi untuk tiga site oper
 
 ## Aturan bisnis penting
 
+- Pocokan adalah penanda administratif kondisi terakhir pada Master Karyawan,
+  bukan jenis karyawan atau skema upah baru. Data lama dan registrasi/import baru
+  default bukan Pocokan. Asal Pabrik opsional (maksimal 150 karakter) dan
+  dikosongkan ketika Pocokan diubah menjadi Tidak. Penanda ini tidak mengubah
+  kelayakan, tarif, perhitungan Attendance/Produksi/Payroll, kontrak, atau BPJS;
+  aturan jenis karyawan dan status yang sudah ada tetap berlaku. Perubahan
+  dicatat melalui audit yang ada, tanpa histori periode Pocokan terpisah.
+
 - Koreksi klasifikasi Klaten, 25 November 2026: 722 baris sumber `NON AKTIF`
   ternyata calon yang belum pernah bekerja. Pemindahan ke Rekrutmen hanya untuk
   hash import yang disepakati dan status saat ini INACTIVE; 395 Aktif dan 2.608

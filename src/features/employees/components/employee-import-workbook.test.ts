@@ -14,6 +14,10 @@ describe('employee import workbook', () => {
       employeeImportTemplateHeaders.filter(
         (header) => header !== 'EMPLOYEE_ID'
       ),
+      employeeImportTemplateHeaders.filter(
+        (header) =>
+          !['EMPLOYEE_ID', 'IS_POCOKAN', 'ORIGIN_FACTORY'].includes(header)
+      ),
     ]) {
       const workbook = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(
@@ -34,7 +38,65 @@ describe('employee import workbook', () => {
         new File([buffer], 'karyawan.xlsx')
       )
       expect(rows[0].fullName).toBe('SITI AMINAH')
+      expect(rows[0].isPocokan).toBeUndefined()
+      expect(rows[0].originFactory).toBeUndefined()
     }
+  })
+
+  it('membaca penanda Pocokan Ya/Tidak dan boolean Excel tanpa menghilangkan false', async () => {
+    const workbook = XLSX.utils.book_new()
+    const flags = ['Ya', 'Tidak', true, false, '']
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        employeeImportTemplateHeaders,
+        ...flags.map((flag, index) =>
+          employeeImportTemplateHeaders.map((header) => {
+            if (header.startsWith('FULL_NAME'))
+              return `KARYAWAN DEMO ${index + 1}`
+            if (header === 'IS_POCOKAN') return flag
+            if (header === 'ORIGIN_FACTORY' && index === 0)
+              return ' PABRIK DEMO '
+            return ''
+          })
+        ),
+      ]),
+      'Karyawan'
+    )
+    const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })
+    const rows = await parseEmployeeImportWorkbook(
+      new File([buffer], 'pocokan.xlsx')
+    )
+    expect(rows.map((row) => row.isPocokan)).toEqual([
+      'Ya',
+      'Tidak',
+      'true',
+      'false',
+      undefined,
+    ])
+    expect(rows[0].originFactory).toBe('PABRIK DEMO')
+    expect(rows[1].originFactory).toBeUndefined()
+  })
+
+  it('tetap menolak template lama yang kehilangan header selain kolom opsional', async () => {
+    const headers = employeeImportTemplateHeaders.filter(
+      (header) => !['PHONE', 'IS_POCOKAN', 'ORIGIN_FACTORY'].includes(header)
+    )
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.aoa_to_sheet([
+        headers,
+        headers.map((header) =>
+          header.startsWith('FULL_NAME') ? 'KARYAWAN DEMO' : ''
+        ),
+      ]),
+      'Karyawan'
+    )
+    const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })
+    await expect(
+      parseEmployeeImportWorkbook(new File([buffer], 'tidak-lengkap.xlsx'))
+    ).rejects.toThrow('Header template tidak lengkap: PHONE')
   })
 
   it('mengubah tanggal DD/MM/YYYY menjadi ISO sebelum validasi server', async () => {
@@ -113,7 +175,14 @@ describe('employee import workbook', () => {
 
   it('membuat hasil validasi yang dapat diperbaiki dan diunggah ulang', async () => {
     const workbook = buildEmployeeImportValidationWorkbook(
-      [{ fullName: 'SITI AMINAH', employeeType: 'BORONGAN' }],
+      [
+        {
+          fullName: 'SITI AMINAH',
+          employeeType: 'BORONGAN',
+          isPocokan: 'Ya',
+          originFactory: 'PABRIK DEMO',
+        },
+      ],
       {
         rows: [
           {
@@ -126,6 +195,8 @@ describe('employee import workbook', () => {
     )
     const sheet = workbook.Sheets.Karyawan
     expect(sheet.A1.v).toBe('EMPLOYEE_ID')
+    expect(employeeImportTemplateHeaders).toContain('IS_POCOKAN')
+    expect(employeeImportTemplateHeaders).toContain('ORIGIN_FACTORY')
     const statusColumn = XLSX.utils.encode_col(
       employeeImportTemplateHeaders.length + 1
     )
@@ -142,6 +213,8 @@ describe('employee import workbook', () => {
     expect(rows[0]).toMatchObject({
       fullName: 'SITI AMINAH',
       employeeType: 'BORONGAN',
+      isPocokan: 'Ya',
+      originFactory: 'PABRIK DEMO',
     })
   })
 })

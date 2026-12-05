@@ -60,6 +60,14 @@ import {
 
 const filters = [
   {
+    columnId: 'isPocokan',
+    title: 'Pocokan',
+    options: [
+      { value: 'true', label: 'Ya' },
+      { value: 'false', label: 'Tidak' },
+    ],
+  },
+  {
     columnId: 'site',
     title: 'Site',
     options: ['JEPARA', 'SEMARANG', 'KLATEN'].map((value) => ({
@@ -176,6 +184,14 @@ export function EmployeesTable({
       },
       ...columns,
       {
+        id: 'isPocokan',
+        accessorFn: (employee) => String(Boolean(employee.isPocokan)),
+        header: 'Pocokan',
+        cell: ({ row }) => (row.original.isPocokan ? 'Ya' : 'Tidak'),
+        enableSorting: false,
+        meta: { label: 'Pocokan' },
+      },
+      {
         id: 'productionModule',
         accessorKey: 'productionModuleUid',
         enableHiding: false,
@@ -208,6 +224,7 @@ export function EmployeesTable({
     globalFilter: { key: 'filter' },
     columnFilters: [
       { columnId: 'site', searchKey: 'site', type: 'array' },
+      { columnId: 'isPocokan', searchKey: 'isPocokan', type: 'array' },
       {
         columnId: 'productionModule',
         searchKey: 'productionModule',
@@ -229,6 +246,7 @@ export function EmployeesTable({
   const columnFilters: ColumnFiltersState = [
     'site',
     'employeeType',
+    'isPocokan',
     'employeeStatus',
     'productionModule',
     'productionSection',
@@ -243,7 +261,11 @@ export function EmployeesTable({
     data: data.items,
     columns: tableColumns,
     initialState: {
-      columnVisibility: { productionModule: false, productionSection: false },
+      columnVisibility: {
+        productionModule: false,
+        productionSection: false,
+        isPocokan: false,
+      },
     },
     state: {
       sorting,
@@ -444,6 +466,9 @@ export function EmployeesTable({
                     >
                       {statusLabel(employee.employeeStatus)}
                     </Badge>
+                    {employee.isPocokan && (
+                      <Badge variant='secondary'>Pocokan</Badge>
+                    )}
                   </div>
                   {employee.contractSummary && (
                     <div className='mt-2 text-xs'>

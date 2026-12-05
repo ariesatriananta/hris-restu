@@ -51,6 +51,7 @@ it('sends all active filters and excludes pagination from export', () => {
   expect(
     employeeExportParams({
       query: 'Dummy',
+      isPocokan: ['true'],
       site: ['JEPARA'],
       employeeType: ['TRAINING'],
       employeeStatus: ['ACTIVE'],
@@ -61,6 +62,7 @@ it('sends all active filters and excludes pagination from export', () => {
     })
   ).toEqual({
     query: 'Dummy',
+    isPocokan: 'true',
     site: 'JEPARA',
     employeeType: 'TRAINING',
     employeeStatus: 'ACTIVE',
@@ -97,4 +99,13 @@ it('downloads the response as an XLSX file and releases its object URL', async (
   })
   expect(create).toHaveBeenCalledWith(blob)
   await expect.poll(() => revoke.mock.calls.length).toBe(1)
+})
+
+it('exports the Pocokan filter for all pages', () => {
+  expect(employeeExportParams({ isPocokan: ['true'], page: 4 })).toMatchObject({
+    isPocokan: 'true',
+  })
+  expect(employeeExportParams({ isPocokan: ['false'] })).toMatchObject({
+    isPocokan: 'false',
+  })
 })

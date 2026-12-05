@@ -39,6 +39,8 @@ export const employeeImportColumns = [
   ['BPJS_HEALTH_NUMBER', 'bpjsHealthNumber'],
   ['BPJS_EMPLOYMENT_NUMBER', 'bpjsEmploymentNumber'],
   ['NOTES', 'notes'],
+  ['IS_POCOKAN', 'isPocokan'],
+  ['ORIGIN_FACTORY', 'originFactory'],
 ] as const
 
 export type EmployeeImportItem = Record<string, string>
@@ -71,6 +73,13 @@ const employeeDateHeaders = new Set([
   'BIRTH_DATE',
 ])
 
+// New optional columns must not invalidate previously downloaded templates.
+const optionalEmployeeImportHeaders = new Set([
+  'EMPLOYEE_ID',
+  'IS_POCOKAN',
+  'ORIGIN_FACTORY',
+])
+
 type ValidationPreview = {
   rows: {
     rowNumber: number
@@ -93,7 +102,9 @@ export async function parseEmployeeImportWorkbook(
   })
   const importedHeaders = (rows[0] ?? []).map(normalizeHeader)
   const missing = employeeImportHeaders.filter(
-    (header) => header !== 'EMPLOYEE_ID' && !importedHeaders.includes(header)
+    (header) =>
+      !optionalEmployeeImportHeaders.has(header) &&
+      !importedHeaders.includes(header)
   )
   if (missing.length) {
     throw new Error(

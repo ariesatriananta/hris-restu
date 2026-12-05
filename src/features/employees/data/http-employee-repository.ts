@@ -32,6 +32,7 @@ import type {
 
 const params = (input: EmployeeListParams) => ({
   ...input,
+  isPocokan: input.isPocokan?.join(','),
   productionModule: input.productionModule?.join(','),
   productionSection: input.productionSection?.join(','),
   site: Array.isArray(input.site)

@@ -128,6 +128,13 @@ export function EmployeeCurrentSummary({
               ['Bagian Produksi', placement],
               ['Kelompok kerja', employee.workGroup],
               ['Jenis karyawan', statusLabel(employee.employeeType)],
+              ['Karyawan Pocokan', employee.isPocokan ? 'Ya' : 'Tidak'],
+              ...(employee.isPocokan
+                ? ([['Asal Pabrik', employee.originFactory || '-']] as [
+                    string,
+                    string,
+                  ][])
+                : []),
               ['Tanggal bergabung', formatDate(employee.joinDate)],
             ]}
           />
