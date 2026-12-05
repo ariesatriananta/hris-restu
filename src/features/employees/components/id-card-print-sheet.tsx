@@ -1,7 +1,7 @@
 import type { EmployeeIdCardItem } from '../domain'
 import { EmployeeIdCardFace } from './id-card'
 
-const cardsPerPage = 3
+const cardsPerPage = 5
 
 export function IdCardPrintSheet({
   items,

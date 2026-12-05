@@ -82,7 +82,7 @@ describe('EmployeeIdCard', () => {
       .not.toBeInTheDocument()
   })
 
-  it('membagi data cetak menjadi tiga kartu dalam satu baris A4', async () => {
+  it('membagi data cetak menjadi lima kartu dalam satu baris A4 landscape', async () => {
     const items = Array.from({ length: 7 }, (_, index) => ({
       ...idCardEmployee,
       uid: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
@@ -96,13 +96,13 @@ describe('EmployeeIdCard', () => {
     await render(
       <IdCardPrintSheet items={items} generatedAt='2026-08-08T00:00:00.000Z' />
     )
-    expect(document.querySelectorAll('.id-card-print-page')).toHaveLength(3)
-    expect(document.querySelectorAll('.id-card-print-row')).toHaveLength(3)
+    expect(document.querySelectorAll('.id-card-print-page')).toHaveLength(2)
+    expect(document.querySelectorAll('.id-card-print-row')).toHaveLength(2)
     expect(document.querySelectorAll('.employee-id-card')).toHaveLength(7)
     expect(
       document.querySelectorAll(
         '.id-card-print-page:first-child .id-card-print-row .employee-id-card'
       )
-    ).toHaveLength(3)
+    ).toHaveLength(5)
   })
 })
