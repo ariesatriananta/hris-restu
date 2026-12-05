@@ -11,10 +11,12 @@ export function IdCardPrintSheet({
   items,
   generatedAt,
   side = 'front',
+  backOffset = { x: 0, y: 0 },
 }: {
   items: EmployeeIdCardItem[]
   generatedAt: string
   side?: IdCardPrintSide
+  backOffset?: { x: number; y: number }
 }) {
   const CardFace = side === 'back' ? EmployeeIdCardBackFace : EmployeeIdCardFace
   const pages = chunk(items, cardsPerPage)
@@ -30,10 +32,29 @@ export function IdCardPrintSheet({
           key={`${pageIndex}-${page[0]?.uid ?? 'empty'}`}
           className='id-card-print-page'
         >
-          <div className='id-card-print-row'>
-            {page.map((employee) => (
-              <div key={employee.uid} className='id-card-print-slot'>
-                <CardFace employee={employee} className='shadow-none' />
+          <div
+            className='id-card-print-row'
+            style={
+              side === 'back'
+                ? {
+                    transform: `translate(${backOffset.x}mm, ${backOffset.y}mm)`,
+                  }
+                : undefined
+            }
+          >
+            {Array.from(
+              { length: cardsPerPage },
+              (_, index) =>
+                page[side === 'back' ? cardsPerPage - 1 - index : index]
+            ).map((employee, index) => (
+              <div
+                key={employee?.uid ?? `empty-${index}`}
+                className='id-card-print-slot'
+                data-card-uid={employee?.uid}
+              >
+                {employee && (
+                  <CardFace employee={employee} className='shadow-none' />
+                )}
               </div>
             ))}
           </div>

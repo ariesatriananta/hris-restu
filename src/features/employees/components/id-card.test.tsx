@@ -273,7 +273,7 @@ describe('EmployeeIdCard', () => {
     }
   })
 
-  it('lembar belakang mempertahankan urutan pilihan dan hanya mencetak sisi belakang', async () => {
+  it('lembar belakang mencerminkan slot termasuk ruang kosong dan hanya mencetak sisi belakang', async () => {
     await render(
       <IdCardPrintSheet
         items={[
@@ -289,7 +289,12 @@ describe('EmployeeIdCard', () => {
       [...document.querySelectorAll('.employee-id-card-back p')].map(
         (element) => element.textContent?.trim()
       )
-    ).toEqual(['RST-TEST-02', 'RST-TEST-03'])
+    ).toEqual(['RST-TEST-03', 'RST-TEST-02'])
+    expect(
+      [...document.querySelectorAll('.id-card-print-slot')].map((slot) =>
+        slot.getAttribute('data-card-uid')
+      )
+    ).toEqual([null, null, null, 'back-2', idCardEmployee.uid])
     expect(
       document
         .querySelector('.id-card-batch-print-root')
@@ -299,6 +304,61 @@ describe('EmployeeIdCard', () => {
       document.querySelector('.id-card-batch-print-root')?.textContent
     ).not.toContain(idCardEmployee.fullName)
   })
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 10])(
+    'memasangkan semua slot depan-belakang untuk %s kartu tanpa membalik urutan halaman',
+    async (count) => {
+      const items = Array.from({ length: count }, (_, index) => ({
+        ...idCardEmployee,
+        uid: `duplex-${index}`,
+        employeeNumber: `DEMO-${index}`,
+      }))
+      await render(
+        <>
+          <IdCardPrintSheet
+            items={items}
+            generatedAt='2026-12-05T00:00:00Z'
+            side='front'
+            backOffset={{ x: 1, y: -0.5 }}
+          />
+          <IdCardPrintSheet
+            items={items}
+            generatedAt='2026-12-05T00:00:00Z'
+            side='back'
+            backOffset={{ x: 1, y: -0.5 }}
+          />
+        </>
+      )
+      const fronts = document.querySelectorAll(
+        '[data-print-side="front"] .id-card-print-page'
+      )
+      const backs = document.querySelectorAll(
+        '[data-print-side="back"] .id-card-print-page'
+      )
+      expect(fronts.length).toBe(Math.ceil(count / 5))
+      expect(backs.length).toBe(fronts.length)
+      fronts.forEach((front, index) => {
+        const slots = (sheet: Element) =>
+          [...sheet.querySelectorAll('.id-card-print-slot')].map((slot) =>
+            slot.getAttribute('data-card-uid')
+          )
+        expect(slots(backs[index])).toEqual(slots(front).reverse())
+        expect(
+          (front.querySelector('.id-card-print-row') as HTMLElement).style
+            .transform
+        ).toBe('')
+        expect(
+          (backs[index].querySelector('.id-card-print-row') as HTMLElement)
+            .style.transform
+        ).toBe('translate(1mm, -0.5mm)')
+        expect(
+          backs[index]
+            .querySelector('.employee-id-card-back')
+            ?.getAttribute('style')
+        ).toBeNull()
+      })
+    }
+  )
 
   it('membagi data cetak menjadi lima kartu dalam satu baris A4 landscape', async () => {
     const items = Array.from({ length: 7 }, (_, index) => ({

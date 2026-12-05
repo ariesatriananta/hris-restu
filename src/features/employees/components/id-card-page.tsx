@@ -26,6 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DataTablePagination, DataTableToolbar } from '@/components/data-table'
 import { Main } from '@/components/layout/main'
@@ -195,10 +196,12 @@ function IdCardManager({
     () => new Map<string, EmployeeIdCardItem>()
   )
   const [preview, setPreview] = useState<EmployeeIdCardItem>()
+  const [backOffset, setBackOffset] = useState({ x: '0', y: '0' })
   const [printData, setPrintData] = useState<{
     side: IdCardPrintSide
     generatedAt: string
     items: EmployeeIdCardItem[]
+    backOffset: { x: number; y: number }
   }>()
 
   useEffect(() => {
@@ -318,9 +321,23 @@ function IdCardManager({
 
   const printSelected = async (side: IdCardPrintSide) => {
     if (!selected.size) return toast.error('Pilih minimal satu karyawan.')
+    const offset = { x: Number(backOffset.x), y: Number(backOffset.y) }
+    if (
+      side === 'back' &&
+      Object.values(offset).some(
+        (value) => !Number.isFinite(value) || Math.abs(value) > 5
+      )
+    )
+      return toast.error(
+        'Koreksi posisi belakang harus berupa angka antara -5 dan 5 mm.'
+      )
     try {
       const data = await printMutation.mutateAsync([...selected.keys()])
-      setPrintData({ ...data, side })
+      setPrintData({
+        ...data,
+        side,
+        backOffset: side === 'back' ? offset : { x: 0, y: 0 },
+      })
     } catch {
       toast.error('Data cetak ID Card gagal disiapkan.')
     }
@@ -348,6 +365,51 @@ function IdCardManager({
           Cetak {selected.size ? `${selected.size} kartu` : 'pilihan'}
         </IdCardPrintMenu>
       </div>
+
+      <details className='mb-4 rounded-lg border p-3 text-sm'>
+        <summary className='cursor-pointer font-medium'>
+          Pengaturan cetak bolak-balik
+        </summary>
+        <p className='mt-2 text-muted-foreground'>
+          Cetak depan, balik kertas kiri–kanan melalui sisi pendek, lalu cetak
+          belakang dengan pilihan karyawan yang sama. Posisi belakang otomatis
+          dicerminkan; tulisan tetap normal. Gunakan A4 landscape, skala 100%,
+          tanpa header/footer. Coba satu lembar terlebih dahulu; untuk banyak
+          lembar, cocokkan nomor halaman depan dan belakang.
+        </p>
+        <p className='mt-2 text-muted-foreground'>
+          Jika printer menggeser hasil belakang, sesuaikan koreksi berikut.
+          Angka positif menggeser ke kanan/bawah pada tampilan cetak belakang.
+        </p>
+        <div className='mt-3 flex flex-wrap gap-4'>
+          {(['x', 'y'] as const).map((axis) => (
+            <label key={axis} className='grid gap-1'>
+              {axis === 'x'
+                ? 'Geser belakang horizontal (mm)'
+                : 'Geser belakang vertikal (mm)'}
+              <Input
+                type='number'
+                min={-5}
+                max={5}
+                step={0.1}
+                value={backOffset[axis]}
+                className='w-28'
+                onChange={(event) => {
+                  const value = event.target.value
+                  setBackOffset((current) => ({ ...current, [axis]: value }))
+                }}
+              />
+            </label>
+          ))}
+          <Button
+            type='button'
+            variant='outline'
+            onClick={() => setBackOffset({ x: '0', y: '0' })}
+          >
+            Reset koreksi
+          </Button>
+        </div>
+      </details>
 
       <div className='mb-4 rounded-lg border bg-muted/20 p-3'>
         <div className='flex flex-wrap items-center gap-3'>
@@ -534,6 +596,7 @@ function IdCardManager({
           items={printData.items}
           generatedAt={printData.generatedAt}
           side={printData.side}
+          backOffset={printData.backOffset}
         />
       )}
     </div>

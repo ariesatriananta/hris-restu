@@ -66,29 +66,29 @@ describe('attendance automatic barcode submission', () => {
     const screen = await render(<TerminalScanPage />)
     const input = screen.getByLabelText('Barcode karyawan')
     await input.fill('TEST-001')
-    await expect.poll(() => scan.mock.calls.length).toBe(1)
+    await expect.poll(() => scan.mock.calls.length, { timeout: 4000 }).toBe(1)
     await expect.element(input).toHaveValue('')
     await expect.element(input).toHaveFocus()
     await input.fill('TEST-002')
-    await expect.poll(() => scan.mock.calls.length).toBe(2)
+    await expect.poll(() => scan.mock.calls.length, { timeout: 4000 }).toBe(2)
     expect(scan.mock.calls[1][0].input.barcode).toBe('TEST-002')
   })
 
-  it('waits 800 ms after the last edit, submits only the latest barcode, and never retries an error', async () => {
+  it('waits 2000 ms after the last edit, submits only the latest barcode, and never retries an error', async () => {
     const screen = await render(<TerminalScanPage />)
     const input = screen.getByLabelText('Barcode karyawan')
     await typeBarcode(input.element() as HTMLInputElement, 'TEST-0')
     await wait(400)
     await typeBarcode(input.element() as HTMLInputElement, 'TEST-001')
-    await wait(450)
+    await wait(1400)
     expect(scan).not.toHaveBeenCalled()
-    await expect.poll(() => scan.mock.calls.length).toBe(1)
+    await expect.poll(() => scan.mock.calls.length, { timeout: 4000 }).toBe(1)
     expect(scan.mock.calls[0][0].input).toMatchObject({
       barcode: 'TEST-001',
       eventType: 'CLOCK_IN',
     })
     await expect.element(input).toHaveValue('')
-    await wait(900)
+    await wait(2100)
     expect(scan).toHaveBeenCalledTimes(1)
   })
 
@@ -100,7 +100,7 @@ describe('attendance automatic barcode submission', () => {
       document.querySelector('form')!.requestSubmit()
     })
     expect(scan).toHaveBeenCalledTimes(1)
-    await wait(900)
+    await wait(2100)
     expect(scan).toHaveBeenCalledTimes(1)
   })
 
@@ -113,7 +113,7 @@ describe('attendance automatic barcode submission', () => {
       form.requestSubmit()
       form.requestSubmit()
     })
-    await wait(900)
+    await wait(2100)
     expect(scan).toHaveBeenCalledTimes(1)
   })
 
@@ -134,13 +134,13 @@ describe('attendance automatic barcode submission', () => {
       )
       tab.click()
     })
-    await wait(900)
+    await wait(2100)
     expect(scan).not.toHaveBeenCalled()
     await expect
       .element(screen.getByLabelText('Barcode karyawan'))
       .toHaveValue('')
     await screen.getByLabelText('Barcode karyawan').fill('TEST-002')
-    await expect.poll(() => scan.mock.calls.length).toBe(1)
+    await expect.poll(() => scan.mock.calls.length, { timeout: 4000 }).toBe(1)
     expect(scan.mock.calls[0][0].input.eventType).toBe('CLOCK_OUT')
   })
 
@@ -151,13 +151,13 @@ describe('attendance automatic barcode submission', () => {
     await act(async () => {
       window.dispatchEvent(new Event('offline'))
     })
-    await wait(900)
+    await wait(2100)
     expect(scan).not.toHaveBeenCalled()
     online.mockReturnValue(true)
     await act(async () => {
       window.dispatchEvent(new Event('online'))
     })
-    await wait(900)
+    await wait(2100)
     expect(scan).not.toHaveBeenCalled()
     await screen.getByRole('button', { name: 'Proses Masuk' }).click()
     expect(scan).toHaveBeenCalledTimes(1)
@@ -167,7 +167,7 @@ describe('attendance automatic barcode submission', () => {
     const screen = await render(<TerminalScanPage />)
     await screen.getByLabelText('Barcode karyawan').fill('TEST-001')
     await screen.unmount()
-    await wait(900)
+    await wait(2100)
     expect(scan).not.toHaveBeenCalled()
   })
 })

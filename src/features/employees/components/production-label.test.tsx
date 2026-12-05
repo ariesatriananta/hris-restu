@@ -61,7 +61,7 @@ describe('ProductionLabel', () => {
     expect(document.querySelectorAll('.production-label-face')).toHaveLength(5)
   })
 
-  it('membagi sembilan karyawan per halaman A4 lalu lanjut halaman berikutnya', async () => {
+  it('membagi enam karyawan per halaman A4 landscape lalu lanjut halaman berikutnya', async () => {
     const items = Array.from({ length: 10 }, (_, index) => ({
       ...employee,
       uid: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
@@ -89,7 +89,7 @@ describe('ProductionLabel', () => {
       document.querySelectorAll(
         '.production-label-print-page:first-child .production-label-print-row'
       )
-    ).toHaveLength(9)
+    ).toHaveLength(6)
   })
 
   it('hanya mengizinkan karyawan aktif yang memiliki Bagian Produksi', () => {

@@ -305,7 +305,7 @@ function ScanTerminal({
     autoSubmitTimer.current = setTimeout(() => {
       autoSubmitTimer.current = undefined
       void submitBarcode(value)
-    }, 800)
+    }, 2000)
   }
 
   return (
@@ -455,7 +455,7 @@ function ScanTerminal({
                 <h2 className='text-lg font-semibold'>Scan barcode karyawan</h2>
                 <p className='text-sm text-muted-foreground'>
                   Scan atau ketik barcode. Otomatis diproses setelah berhenti
-                  mengetik 0,8 detik; tekan Enter untuk langsung memproses.
+                  mengetik 2 detik; tekan Enter untuk langsung memproses.
                 </p>
               </div>
               <form

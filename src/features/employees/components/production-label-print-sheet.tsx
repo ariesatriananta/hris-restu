@@ -2,7 +2,7 @@ import type { EmployeeIdCardItem } from '../domain'
 import { ProductionLabelFace } from './production-label'
 
 export const productionLabelCopies = 5
-export const productionLabelEmployeesPerPage = 9
+export const productionLabelEmployeesPerPage = 6
 
 export function ProductionLabelPrintSheet({
   items,
