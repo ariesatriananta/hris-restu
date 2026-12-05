@@ -35,6 +35,7 @@ import type {
 } from '../domain'
 import { ContractDetailDrawer } from './contract-detail-drawer'
 import { EmployeeBatchDeleteDialog } from './employee-batch-delete-dialog'
+import { EmployeeExportMenuItem } from './employee-export-menu-item'
 import { EmployeeImportDialog } from './employee-import-dialog'
 import { EmployeeKpiCards } from './employee-kpi-cards'
 import { continueEmployeeOnboarding } from './employee-onboarding-navigation'
@@ -159,6 +160,11 @@ export function EmployeesPage({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end' className='w-56'>
+              <EmployeeExportMenuItem
+                params={params}
+                disabled={query.isFetching}
+              />
+              <DropdownMenuSeparator />
               {canDeleteBatch && (
                 <>
                   <DropdownMenuItem

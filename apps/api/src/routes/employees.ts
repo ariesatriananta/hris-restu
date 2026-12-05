@@ -1,5 +1,6 @@
 import { batchContractStatusChange, batchContractStatusChangeInput, scheduleContractStatusChangeOnConnection } from '../lib/batch-contract-status-change.js'
 import { employeeLegacyCopyRouter } from './employee-legacy-copy.js'
+import { employeeExportRouter } from './employee-export.js'
 import { z } from 'zod'
 import { Router, type Request } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
@@ -1402,6 +1403,7 @@ const scheduledMutationSelect = `SELECT sm.uid,sm.status,sm.change_type changeTy
 
 export const employeesRouter = Router()
 employeesRouter.use(authenticate)
+employeesRouter.use(employeeExportRouter)
 employeesRouter.use(employeeLegacyCopyRouter)
 employeesRouter.use(employeeIdCardsRouter)
 employeesRouter.use(employeeSummaryRouter)
