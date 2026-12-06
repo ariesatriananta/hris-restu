@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { klatenLegacySourceHash, klatenRefreshSourceHash } from './employee-archive-policy.js'
+import { jeparaRefreshSourceHash, klatenLegacySourceHash, klatenRefreshSourceHash, semarangRefreshSourceHash } from './employee-archive-policy.js'
 import { recruitmentLegacy, recruitmentLegacyDefaults, recruitmentLegacyNumber, recruitmentFile, recruitmentMissingFields } from './recruitment-legacy.js'
 
 const legacy = (number = 'PSLO-9901-01001') => ({
@@ -30,9 +30,31 @@ describe('trusted recruitment legacy provenance', () => {
     expect(recruitmentLegacy({...refresh,sourceEmployee:{notes:JSON.stringify({legacyImport:{...origin,sourceSheet:'DATABASE KARYAWAN'}})}})).toBeUndefined()
     expect(recruitmentLegacy({...refresh,sourceEmployee:{notes:JSON.stringify({legacyImport:{...origin,sourceHash:'other'}})}})).toBeUndefined()
   })
+  it('recognizes reviewed Jepara candidates and rejects held rows or altered provenance', () => {
+    const origin = { sourceHash: jeparaRefreshSourceHash, sourceSheet: 'REKRUTMEN', sourceRow: 558 }
+    const candidate = { ...origin, sourceEmployee: { city: 'JEPARA', notes: JSON.stringify({ legacyImport: origin }) } }
+    expect(recruitmentLegacy(candidate)).toBeDefined()
+    expect(recruitmentLegacyDefaults(candidate)).toEqual(expect.objectContaining({ city: 'JEPARA', joinDate: null }))
+    for (const row of [1, 559, '558']) {
+      const changed = { ...origin, sourceRow: row }
+      expect(recruitmentLegacy({ ...changed, sourceEmployee: { notes: JSON.stringify({ legacyImport: changed }) } })).toBeUndefined()
+    }
+    expect(recruitmentLegacy({ ...candidate, sourceSheet: 'DATABASE KARYAWAN' })).toBeUndefined()
+    expect(recruitmentLegacyNumber(candidate)).toBeNull()
+  })
   it('preserves personal defaults but does not infer actual employment dates from unverified archives', () => {
     expect(recruitmentLegacyDefaults(legacy())).toEqual(expect.objectContaining({bankName:'Bank Contoh',joinDate:null,joinDateTraining:null,joinDateBorong:null}))
     expect(recruitmentLegacyDefaults(null)).toEqual({})
+  })
+  it('recognizes reviewed Semarang candidates only within the source sheet range', () => {
+    const make = (row: number | string, sheet = 'REKRUTMEN') => {
+      const origin = { sourceHash: semarangRefreshSourceHash, sourceSheet: sheet, sourceRow: row }
+      return { ...origin, sourceEmployee: { city: 'SEMARANG', notes: JSON.stringify({ legacyImport: origin }) } }
+    }
+    expect(recruitmentLegacy(make(2))).toBeDefined()
+    expect(recruitmentLegacy(make(418))).toBeDefined()
+    expect(recruitmentLegacyDefaults(make(2))).toEqual(expect.objectContaining({ city: 'SEMARANG', joinDate: null }))
+    for (const invalid of [make(1), make(419), make('2'), make(2, 'DATABASE KARYAWAN')]) expect(recruitmentLegacy(invalid)).toBeUndefined()
   })
   it('exposes canonical Drive preview without fake uploaded metadata', () => {
     expect(recruitmentFile({uid:'doc',kind:'KTP',externalUrl:'https://drive.google.com/open?id=abcdefghijk'})).toEqual(expect.objectContaining({sourceType:'GOOGLE_DRIVE',previewUrl:'https://drive.google.com/file/d/abcdefghijk/preview',externalUrl:'https://drive.google.com/file/d/abcdefghijk/view',sizeBytes:0}))

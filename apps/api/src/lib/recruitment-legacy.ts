@@ -1,4 +1,4 @@
-import { klatenLegacySourceHash, klatenRefreshSourceHash } from './employee-archive-policy.js'
+import { jeparaRefreshSourceHash, klatenLegacySourceHash, klatenRefreshSourceHash, semarangRefreshSourceHash } from './employee-archive-policy.js'
 import { googleDriveDocument } from './google-drive-document.js'
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -14,10 +14,12 @@ export function recruitmentLegacy(value: unknown) {
   const employee = object(meta?.sourceEmployee)
   const original = object(object(employee?.notes)?.legacyImport)
   if (!meta || !original || !employee || meta.sourceHash !== original.sourceHash) return undefined
-  if (meta.sourceHash === klatenRefreshSourceHash) {
+  if (meta.sourceHash === klatenRefreshSourceHash || meta.sourceHash === jeparaRefreshSourceHash || meta.sourceHash === semarangRefreshSourceHash) {
     if (meta.sourceSheet !== 'REKRUTMEN' || original.sourceSheet !== 'REKRUTMEN'
       || !Number.isInteger(meta.sourceRow) || Number(meta.sourceRow) < 2
       || meta.sourceRow !== original.sourceRow) return undefined
+    if (meta.sourceHash === jeparaRefreshSourceHash && Number(meta.sourceRow) > 558) return undefined
+    if (meta.sourceHash === semarangRefreshSourceHash && Number(meta.sourceRow) > 418) return undefined
   } else if (meta.sourceHash !== klatenLegacySourceHash) return undefined
   return { meta, employee }
 }
