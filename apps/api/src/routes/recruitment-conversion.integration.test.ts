@@ -155,8 +155,10 @@ function conversionConnection(options?: {
   sourceRows?: Record<string, unknown>[]
   candidateDuplicate?: boolean
   numberTaken?: boolean
+  identityOwner?: string
 }) {
   let fileSequence = 100
+  let claimedIdentity: unknown
   const conn = {
     beginTransaction: vi.fn().mockResolvedValue(undefined),
     query: vi.fn(),
@@ -167,6 +169,7 @@ function conversionConnection(options?: {
   }
   conn.query.mockImplementation(async (sqlValue: unknown) => {
     const sql = String(sqlValue)
+    if (sql.includes('FROM employee_identity_keys')) return [[{ identityUid: options?.identityOwner ?? claimedIdentity }]]
     if (sql.includes('FROM recruitment_candidates rc') && sql.includes('FOR UPDATE'))
       return [options?.candidateRows ?? [candidate()]]
     if (sql.includes('FROM recruitment_status_events rse'))
@@ -181,8 +184,9 @@ function conversionConnection(options?: {
     if (sql.includes('FROM recruitment_candidate_files rcf')) return [options?.sourceRows ?? sourceFiles]
     throw new Error(`Query belum dimock: ${sql.slice(0, 120)}`)
   })
-  conn.execute.mockImplementation(async (sqlValue: unknown) => {
+  conn.execute.mockImplementation(async (sqlValue: unknown, values?: unknown[]) => {
     const sql = String(sqlValue)
+    if (sql.includes('INSERT INTO employee_identity_keys')) claimedIdentity = values?.[2]
     if (sql.includes('INSERT INTO files')) return [{ insertId: ++fileSequence }]
     if (sql.includes('INSERT INTO employees')) {
       if (options?.failEmployeeInsert) throw new Error('simulated insert failure')
@@ -241,6 +245,16 @@ describe('Recruitment candidate conversion API', () => {
     mocks.putEmployeeObject.mockResolvedValue(undefined)
     mocks.deleteEmployeeObject.mockResolvedValue(undefined)
     mocks.reserveEmployeeNumber.mockResolvedValue('PKDS-2609-04001')
+  })
+
+  it('rejects identifier retained by a historical identity even without a matching employee row', async () => {
+    const conn = conversionConnection({ identityOwner: 'another-historical-identity' })
+    mocks.getConnection.mockResolvedValue(conn)
+    const response = await request(`/candidates/${candidateUid}/convert`, convertBody())
+    expect(response.status).toBe(409)
+    expect(conn.rollback).toHaveBeenCalled()
+    expect(conn.commit).not.toHaveBeenCalled()
+    expect(conn.execute.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO employees'))).toBe(false)
   })
 
   it('memberikan prefill kandidat dan pilihan penempatan hanya untuk site kandidat', async () => {

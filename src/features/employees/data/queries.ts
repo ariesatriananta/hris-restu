@@ -35,6 +35,7 @@ import type {
 } from '../domain'
 import {
   httpEmployeeRepository,
+  rehireEmployee,
   getContract,
   deleteContract,
   getDocument,
@@ -337,6 +338,23 @@ export function useSaveEmployee() {
       onPersisted?: (uid: string) => void
     }) => httpEmployeeRepository.save(input, uid, onPersisted),
     onSuccess: () => invalidate(queryClient),
+  })
+}
+export function useRehireEmployee() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      sourceUid,
+      input,
+      confirmation,
+      onPersisted,
+    }: {
+      sourceUid: string
+      input: EmployeeInput
+      confirmation: string
+      onPersisted?: (uid: string) => void
+    }) => rehireEmployee(sourceUid, input, confirmation, onPersisted),
+    onSettled: () => invalidate(queryClient),
   })
 }
 export function useDeleteEmployeePermanently() {

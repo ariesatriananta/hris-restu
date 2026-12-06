@@ -7,6 +7,7 @@ import type {
   EmployeeIdCardPrintData,
   EmployeeKpiSummary,
   Employee,
+  EmployeeInput,
   EmploymentHistory,
   EmployeeContract,
   EmployeeDocument,
@@ -29,6 +30,25 @@ import type {
   EmployeeDeletionResult,
   EmployeeOnboardingReadiness,
 } from '../domain'
+
+export async function rehireEmployee(
+  sourceUid: string,
+  input: EmployeeInput,
+  confirmation: string,
+  onPersisted?: (uid: string) => void
+): Promise<Employee> {
+  const { photo, ...employee } = input
+  const { data } = await apiClient.post<{ uid: string }>(
+    `/employees/${sourceUid}/rehire`,
+    {
+      employee: { ...employee, photoUid: photo?.uid || undefined },
+      confirmation,
+    }
+  )
+  // Remember the committed UID even if the follow-up read/upload fails.
+  onPersisted?.(data.uid)
+  return (await apiClient.get<Employee>(`/employees/${data.uid}`)).data
+}
 
 const params = (input: EmployeeListParams) => ({
   ...input,

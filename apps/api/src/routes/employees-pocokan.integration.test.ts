@@ -27,6 +27,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   db.query.mockResolvedValue([[{ id: 1, uid: 'synthetic', employeeNumber: 'TEST-001', siteId: 1,
     site: 'JEPARA', joinDate: '2026-12-01', isPocokan: 1, originFactory: 'Synthetic factory' }]])
+  db.getConnection.mockResolvedValue({ query: db.query, execute: db.execute, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() })
   db.execute.mockImplementation(async (sql: string, params: unknown[]) => {
     // Catch positional SQL regressions without opening a database connection.
     expect(sql.match(/\?/g)?.length).toBe(params.length)

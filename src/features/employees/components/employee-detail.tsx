@@ -18,6 +18,7 @@ import {
   FileText,
   Plus,
   RefreshCcw,
+  UserRoundPlus,
   Trash2,
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
@@ -150,6 +151,18 @@ export function EmployeeDetail({
             </div>
           </div>
           <div className='flex flex-wrap gap-2'>
+            {data.employeeStatus === 'RESIGNED' &&
+              !data.nextEmployeeUid &&
+              hasPermission(session, 'employees.manage') && (
+                <Button asChild className='font-semibold'>
+                  <Link
+                    to='/karyawan/tambah-karyawan'
+                    search={{ rehireFrom: data.uid, returnTo: listReturnTo }}
+                  >
+                    <UserRoundPlus /> Daftarkan Masuk Kembali
+                  </Link>
+                </Button>
+              )}
             <Button asChild variant='outline'>
               <Link
                 to='/karyawan/ubah-karyawan/$employeeUid'
@@ -176,6 +189,30 @@ export function EmployeeDetail({
             )}
           </div>
         </div>
+        {(data.previousEmployeeUid || data.nextEmployeeUid) && (
+          <div className='mt-4 flex flex-wrap items-center gap-3 rounded-lg border bg-muted/40 p-3 text-sm'>
+            {data.previousEmployeeUid && (
+              <Link
+                to='/karyawan/data-karyawan/$employeeUid'
+                params={{ employeeUid: data.previousEmployeeUid }}
+                search={{ returnTo: listReturnTo }}
+                className='font-medium text-primary underline underline-offset-4'
+              >
+                Periode sebelumnya: {data.previousEmployeeNumber}
+              </Link>
+            )}
+            {data.nextEmployeeUid && (
+              <Link
+                to='/karyawan/data-karyawan/$employeeUid'
+                params={{ employeeUid: data.nextEmployeeUid }}
+                search={{ returnTo: listReturnTo }}
+                className='font-medium text-primary underline underline-offset-4'
+              >
+                Sudah masuk kembali: {data.nextEmployeeNumber}
+              </Link>
+            )}
+          </div>
+        )}
       </div>
       <Tabs defaultValue='ringkasan'>
         <TabsList className='mb-5 h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl p-1'>

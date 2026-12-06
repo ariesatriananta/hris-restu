@@ -1,4 +1,4 @@
-import { boolean, bigint, date, datetime, int, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core'
+import { boolean, bigint, date, datetime, index, int, mysqlEnum, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core'
 
 const audit = {
   createdAt: datetime('created_at', { mode: 'date', fsp: 3 }).notNull(),
@@ -32,6 +32,8 @@ export const cronRuns = mysqlTable('cron_runs', {
   finishedAt: datetime('finished_at', { mode: 'date', fsp: 3 }),
 }, (table) => [uniqueIndex('uq_cron_runs_uid').on(table.uid)])
 export const employees = mysqlTable('employees', {
+  identityUid: varchar('identity_uid', { length: 36 }),
+  previousEmployeeId: bigint('previous_employee_id', { mode: 'number', unsigned: true }),
   isPocokan: boolean('is_pocokan').notNull().default(false),
   originFactory: varchar('origin_factory', { length: 150 }),
   id: bigint('id', { mode: 'number', unsigned: true }).primaryKey().autoincrement(),
@@ -44,7 +46,12 @@ export const employees = mysqlTable('employees', {
   joinDate: date('join_date', { mode: 'string' }),
   joinDateTraining: date('join_date_training', { mode: 'string' }),
   joinDateBorong: date('join_date_borong', { mode: 'string' }),
-}, (table) => [uniqueIndex('uq_employees_email').on(table.email)])
+}, (table) => [index('idx_employees_email').on(table.email), index('idx_employees_identity').on(table.identityUid), uniqueIndex('uq_employees_previous').on(table.previousEmployeeId)])
+export const employeeIdentityKeys = mysqlTable('employee_identity_keys', {
+  kind: mysqlEnum('kind', ['NIK', 'EMAIL']).notNull(),
+  value: varchar('value', { length: 191 }).notNull(),
+  identityUid: varchar('identity_uid', { length: 36 }).notNull(),
+}, (table) => [uniqueIndex('uq_employee_identity_key').on(table.kind, table.value), index('idx_employee_identity_keys_identity').on(table.identityUid)])
 export const scheduledEmployeeMutations = mysqlTable('scheduled_employee_mutations', {
   id: bigint('id', { mode: 'number', unsigned: true }).primaryKey().autoincrement(),
   uid: varchar('uid', { length: 36 }).notNull(),

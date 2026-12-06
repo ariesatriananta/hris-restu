@@ -463,6 +463,8 @@ CREATE TABLE contract_types (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE employees (
+  identity_uid CHAR(36) NULL,
+  previous_employee_id BIGINT UNSIGNED NULL,
   is_pocokan TINYINT(1) NOT NULL DEFAULT 0,
   origin_factory VARCHAR(150) NULL,
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -520,8 +522,10 @@ CREATE TABLE employees (
   UNIQUE KEY uq_employees_uid (uid),
   UNIQUE KEY uq_employees_number (employee_number),
   UNIQUE KEY uq_employees_barcode (barcode),
-  UNIQUE KEY uq_employees_email (email),
-  UNIQUE KEY uq_employees_national_id (national_id_number),
+  UNIQUE KEY uq_employees_previous (previous_employee_id),
+  KEY idx_employees_identity (identity_uid),
+  KEY idx_employees_email (email),
+  KEY idx_employees_national_id (national_id_number),
   KEY idx_employees_site_status (current_site_id, employee_status_id),
   KEY idx_employees_department (current_department_id),
   KEY idx_employees_position (current_position_id),
@@ -538,12 +542,22 @@ CREATE TABLE employees (
   CONSTRAINT chk_employees_borong_join_date CHECK (join_date_borong IS NULL OR join_date_borong >= join_date),
   CONSTRAINT chk_employees_dates CHECK (resign_date IS NULL OR resign_date >= join_date),
   CONSTRAINT fk_employees_type FOREIGN KEY (employee_type_id) REFERENCES employee_types (id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_employees_previous FOREIGN KEY (previous_employee_id) REFERENCES employees (id) ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_employees_status FOREIGN KEY (employee_status_id) REFERENCES employee_statuses (id) ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_employees_site FOREIGN KEY (current_site_id) REFERENCES sites (id) ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_employees_department FOREIGN KEY (current_department_id) REFERENCES departments (id) ON UPDATE CASCADE ON DELETE SET NULL,
   CONSTRAINT fk_employees_position FOREIGN KEY (current_position_id) REFERENCES positions (id) ON UPDATE CASCADE ON DELETE SET NULL,
   CONSTRAINT fk_employees_work_group FOREIGN KEY (current_work_group_id) REFERENCES work_groups (id) ON UPDATE CASCADE ON DELETE SET NULL,
   CONSTRAINT fk_employees_production_module_section FOREIGN KEY (current_production_module_section_id) REFERENCES production_module_sections (id) ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Identifier ownership survives corrections; standalone administrative deletion releases its claims.
+CREATE TABLE employee_identity_keys (
+  kind ENUM('NIK','EMAIL') NOT NULL,
+  value VARCHAR(191) NOT NULL,
+  identity_uid CHAR(36) NOT NULL,
+  UNIQUE KEY uq_employee_identity_key (kind,value),
+  KEY idx_employee_identity_keys_identity (identity_uid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE employee_employment_histories (

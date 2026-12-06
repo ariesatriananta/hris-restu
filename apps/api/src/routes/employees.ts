@@ -67,6 +67,8 @@ import {
 } from '../middleware/authenticate.js'
 import { employeeIdCardsRouter } from './employee-id-cards.js'
 import { employeeSummaryRouter } from './employee-summary.js'
+import { claimEmployeeIdentityKeys, lockEmployeeIdentity } from '../lib/employee-identity.js'
+import { assertEmployeeRehireAllowed } from '../lib/employee-rehire-policy.js'
 
 const siteCode = z.enum(['JEPARA', 'SEMARANG', 'KLATEN'])
 const optional = z
@@ -834,6 +836,19 @@ async function validateEmployeeImport(
       if (row.input?.email && existingEmails.has(row.input.email.toLowerCase())) { row.valid = false; row.issues.push('Email sudah digunakan.') }
     })
   }
+  if (nationalIds.length || emails.length) {
+    const where: string[] = []
+    const params: string[] = []
+    if (nationalIds.length) { where.push(`(kind='NIK' AND value IN (${nationalIds.map(() => '?').join(',')}))`); params.push(...nationalIds) }
+    if (emails.length) { where.push(`(kind='EMAIL' AND value IN (${emails.map(() => '?').join(',')}))`); params.push(...emails) }
+    const [claims] = await pool.query<RowDataPacket[]>(`SELECT kind,value FROM employee_identity_keys WHERE ${where.join(' OR ')}`, params)
+    const nikClaims = new Set(claims.filter(row => row.kind === 'NIK').map(row => String(row.value)))
+    const emailClaims = new Set(claims.filter(row => row.kind === 'EMAIL').map(row => String(row.value).toLowerCase()))
+    rows.forEach(row => {
+      if (row.input?.nationalIdNumber && nikClaims.has(row.input.nationalIdNumber)) { row.valid = false; if (!row.issues.includes('NIK sudah digunakan.')) row.issues.push('NIK sudah digunakan.') }
+      if (row.input?.email && emailClaims.has(row.input.email.toLowerCase())) { row.valid = false; if (!row.issues.includes('Email sudah digunakan.')) row.issues.push('Email sudah digunakan.') }
+    })
+  }
   return rows
 }
 
@@ -895,25 +910,28 @@ async function createEmployeeInTransaction(
   input: z.infer<typeof employeeInput>,
   auth: AuthContext,
   request: Request,
-  employeeNumberOverride?: string
+  employeeNumberOverride?: string,
+  rehire?: { identityUid: string; previousEmployeeId: number }
 ) {
   enforceSite(auth, input.site)
   const refs = await references(input, 'INACTIVE')
   const uid = randomUUID()
+  const identityUid = rehire?.identityUid ?? uid
+  await claimEmployeeIdentityKeys(conn, { identityUid, nationalIdNumber: input.nationalIdNumber, email: input.email })
   const employeeNumber = employeeNumberOverride ?? await reserveEmployeeNumber(conn, {
     siteId: Number(refs.siteId),
     prefix: String(refs.employeeNumberPrefix),
     joinDate: input.joinDate,
   })
   const pocokan = resolvePocokan(input)
-  await conn.execute(`INSERT INTO employees(uid,employee_number,employee_type_id,employee_status_id,current_site_id,current_department_id,current_position_id,current_work_group_id,current_production_module_section_id,full_name,nickname,is_pocokan,origin_factory,national_id_number,family_card_number,gender,birth_place,birth_date,marital_status,religion,education_level,address,rtrw,kelurahan,kecamatan,city,province,postal_code,phone,email,emergency_contact_name,emergency_contact_phone,emergency_contact_relation,bank_name,bank_account_number,bank_account_name,tax_number,bpjs_health_number,bpjs_employment_number,join_date,join_date_training,join_date_borong,permanent_date,resign_date,resign_reason,photo_file_id,notes,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [uid,employeeNumber,refs.typeId,refs.statusId,refs.siteId,refs.departmentId,refs.positionId,refs.workGroupId,refs.productionModuleSectionId,input.fullName,empty(input.nickname),pocokan.isPocokan,pocokan.originFactory,empty(input.nationalIdNumber),empty(input.familyCardNumber),input.gender,empty(input.birthPlace),empty(input.birthDate),empty(input.maritalStatus),empty(input.religion),input.educationLevel,empty(input.address),empty(input.rtrw),empty(input.kelurahan),empty(input.kecamatan),empty(input.city),empty(input.province),empty(input.postalCode),empty(input.phone),empty(input.email),empty(input.emergencyContactName),empty(input.emergencyContactPhone),empty(input.emergencyContactRelation),empty(input.bankName),empty(input.bankAccountNumber),empty(input.bankAccountName),empty(input.taxNumber),empty(input.bpjsHealthNumber),empty(input.bpjsEmploymentNumber),input.joinDate,input.joinDateTraining ?? null,input.joinDateBorong ?? null,empty(input.permanentDate),empty(input.resignDate),empty(input.resignReason),null,employeeNoteInput(input.notes),auth.id,auth.id])
+  await conn.execute(`INSERT INTO employees(uid,identity_uid,previous_employee_id,employee_number,employee_type_id,employee_status_id,current_site_id,current_department_id,current_position_id,current_work_group_id,current_production_module_section_id,full_name,nickname,is_pocokan,origin_factory,national_id_number,family_card_number,gender,birth_place,birth_date,marital_status,religion,education_level,address,rtrw,kelurahan,kecamatan,city,province,postal_code,phone,email,emergency_contact_name,emergency_contact_phone,emergency_contact_relation,bank_name,bank_account_number,bank_account_name,tax_number,bpjs_health_number,bpjs_employment_number,join_date,join_date_training,join_date_borong,permanent_date,resign_date,resign_reason,photo_file_id,notes,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [uid,identityUid,rehire?.previousEmployeeId ?? null,employeeNumber,refs.typeId,refs.statusId,refs.siteId,refs.departmentId,refs.positionId,refs.workGroupId,refs.productionModuleSectionId,input.fullName,empty(input.nickname),pocokan.isPocokan,pocokan.originFactory,empty(input.nationalIdNumber),empty(input.familyCardNumber),input.gender,empty(input.birthPlace),empty(input.birthDate),empty(input.maritalStatus),empty(input.religion),input.educationLevel,empty(input.address),empty(input.rtrw),empty(input.kelurahan),empty(input.kecamatan),empty(input.city),empty(input.province),empty(input.postalCode),empty(input.phone),empty(input.email),empty(input.emergencyContactName),empty(input.emergencyContactPhone),empty(input.emergencyContactRelation),empty(input.bankName),empty(input.bankAccountNumber),empty(input.bankAccountName),empty(input.taxNumber),empty(input.bpjsHealthNumber),empty(input.bpjsEmploymentNumber),input.joinDate,input.joinDateTraining ?? null,input.joinDateBorong ?? null,empty(input.permanentDate),empty(input.resignDate),empty(input.resignReason),null,employeeNoteInput(input.notes),auth.id,auth.id])
   const [created] = await conn.query<RowDataPacket[]>('SELECT id FROM employees WHERE uid=?', [uid])
   await conn.execute(`INSERT INTO employee_employment_histories(uid,employee_id,site_id,department_id,position_id,work_group_id,production_module_section_id,employee_type_id,employee_status_id,effective_from,change_type,notes,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,'INITIAL',?,?,?)`, [randomUUID(),created[0].id,refs.siteId,refs.departmentId,refs.positionId,refs.workGroupId,refs.productionModuleSectionId,refs.typeId,refs.statusId,input.joinDate,'Penempatan awal.',auth.id,auth.id])
   await writeAudit({ auth, request, siteId: refs.siteId, action: 'CREATE', table: 'employees', recordId: created[0].id, recordUid: uid, description: `Membuat karyawan ${employeeNumber}.`, afterData: resolvePocokan(input) }, conn)
   return { uid, employeeNumber }
 }
-async function employeeAccess(uid: string, auth: AuthContext, includePocokan = false) {
-  const [rows] = await pool.query<RowDataPacket[]>(`SELECT e.id,e.uid,${includePocokan ? 'e.is_pocokan isPocokan,e.origin_factory originFactory,' : ''}e.employee_number employeeNumber,es.code employeeStatus,s.id siteId,s.code site,d.name department,p.name position,w.name workGroup,et.code employeeType,pms.uid productionModuleSectionUid,DATE_FORMAT(e.join_date,'%Y-%m-%d') joinDate,DATE_FORMAT(e.join_date_training,'%Y-%m-%d') joinDateTraining,DATE_FORMAT(e.join_date_borong,'%Y-%m-%d') joinDateBorong FROM employees e JOIN employee_statuses es ON es.id=e.employee_status_id JOIN employee_types et ON et.id=e.employee_type_id JOIN sites s ON s.id=e.current_site_id LEFT JOIN departments d ON d.id=e.current_department_id LEFT JOIN positions p ON p.id=e.current_position_id LEFT JOIN work_groups w ON w.id=e.current_work_group_id LEFT JOIN production_module_sections pms ON pms.id=e.current_production_module_section_id WHERE e.uid=?`, [uid])
+async function employeeAccess(uid: string, auth: AuthContext, includePocokan = false, executor: Pick<typeof pool, 'query'> | PoolConnection = pool, lock = false) {
+  const [rows] = await executor.query<RowDataPacket[]>(`SELECT e.id,e.uid,COALESCE(e.identity_uid,e.uid) identityUid,${includePocokan ? 'e.is_pocokan isPocokan,e.origin_factory originFactory,' : ''}e.employee_number employeeNumber,es.code employeeStatus,s.id siteId,s.code site,d.name department,p.name position,w.name workGroup,et.code employeeType,pms.uid productionModuleSectionUid,DATE_FORMAT(e.join_date,'%Y-%m-%d') joinDate,DATE_FORMAT(e.join_date_training,'%Y-%m-%d') joinDateTraining,DATE_FORMAT(e.join_date_borong,'%Y-%m-%d') joinDateBorong FROM employees e JOIN employee_statuses es ON es.id=e.employee_status_id JOIN employee_types et ON et.id=e.employee_type_id JOIN sites s ON s.id=e.current_site_id LEFT JOIN departments d ON d.id=e.current_department_id LEFT JOIN positions p ON p.id=e.current_position_id LEFT JOIN work_groups w ON w.id=e.current_work_group_id LEFT JOIN production_module_sections pms ON pms.id=e.current_production_module_section_id WHERE e.uid=? ${lock ? 'FOR UPDATE' : ''}`, [uid])
   if (!rows[0]) throw new ApiError(404, 'Karyawan tidak ditemukan.')
   enforceSite(auth, rows[0].site)
   return rows[0]
@@ -1087,6 +1105,7 @@ const employeeDeletionAdministrativeMetrics = [
 }>
 
 const employeeDeletionOperationalMetrics = [
+  { key: 'rehireLinks', label: 'keterkaitan periode masuk kembali', sql: '((SELECT COUNT(*) FROM employees WHERE previous_employee_id=?) + (SELECT COUNT(*) FROM employees WHERE id=? AND previous_employee_id IS NOT NULL))', params: 2 },
   { key: 'attendanceRecords', label: 'record Attendance', sql: '(SELECT COUNT(*) FROM attendance_records WHERE employee_id=?)', params: 1 },
   { key: 'attendanceScans', label: 'scan Attendance', sql: '(SELECT COUNT(DISTINCT scan.id) FROM attendance_scan_events scan LEFT JOIN attendance_records attendance ON attendance.id=scan.attendance_record_id WHERE scan.employee_id=? OR attendance.employee_id=?)', params: 2 },
   { key: 'attendanceCorrections', label: 'koreksi Attendance', sql: '(SELECT COUNT(*) FROM attendance_corrections correction JOIN attendance_records attendance ON attendance.id=correction.attendance_record_id WHERE attendance.employee_id=?)', params: 1 },
@@ -1189,6 +1208,13 @@ async function deleteEmployeeAdministrativeData(
     const [result] = await conn.execute<ResultSetHeader>(sql, params)
     return result.affectedRows
   }
+
+  await conn.execute(
+    `DELETE keys_table FROM employee_identity_keys keys_table
+      JOIN employees e ON COALESCE(e.identity_uid,e.uid)=keys_table.identity_uid
+     WHERE e.id=? AND e.previous_employee_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM employees child WHERE child.previous_employee_id=e.id)`, [employeeId]
+  )
 
   const unlinkedRecords =
     (await execute(
@@ -3106,12 +3132,82 @@ employeesRouter.get(
       )
       if (!rows[0]) throw new ApiError(404, 'Karyawan tidak ditemukan.')
       enforceSite(res.locals.auth, rows[0].site)
-      res.json(mapEmployee(rows[0]))
+      const [links] = await pool.query<RowDataPacket[]>(
+        `SELECT previous.uid previousEmployeeUid,previous.employee_number previousEmployeeNumber,ps.code previousSite,
+                following.uid nextEmployeeUid,following.employee_number nextEmployeeNumber,ns.code nextSite
+           FROM employees current_employee
+           LEFT JOIN employees previous ON previous.id=current_employee.previous_employee_id
+           LEFT JOIN sites ps ON ps.id=previous.current_site_id
+           LEFT JOIN employees following ON following.previous_employee_id=current_employee.id
+           LEFT JOIN sites ns ON ns.id=following.current_site_id
+          WHERE current_employee.uid=?`, [uid]
+      )
+      const auth = res.locals.auth as AuthContext
+      const visible = (site: unknown) => auth.roles.includes('SUPER_ADMIN') || auth.siteAccess.includes(String(site))
+      const link = links[0]
+      res.json({ ...mapEmployee(rows[0]),
+        previousEmployeeUid: link && visible(link.previousSite) ? link.previousEmployeeUid ?? null : null,
+        previousEmployeeNumber: link && visible(link.previousSite) ? link.previousEmployeeNumber ?? null : null,
+        nextEmployeeUid: link && visible(link.nextSite) ? link.nextEmployeeUid ?? null : null,
+        nextEmployeeNumber: link && visible(link.nextSite) ? link.nextEmployeeNumber ?? null : null,
+      })
     } catch (error) {
       next(error)
     }
   }
 )
+
+employeesRouter.post('/:uid/rehire', requirePermission('employees.manage'), async (req, res, next) => {
+  let conn: PoolConnection | undefined
+  try {
+    const body = z.object({ employee: employeeInput, confirmation: z.string().trim().min(1) }).strict().parse(req.body)
+    const input = body.employee
+    if (input.employeeStatus !== 'INACTIVE' || input.resignDate || input.resignReason || input.permanentDate) {
+      throw new ApiError(422, 'Masuk kembali harus dimulai Nonaktif tanpa tanggal resign atau pengangkatan lama. Aktivasi mengikuti kontrak baru.')
+    }
+    const auth = res.locals.auth as AuthContext
+    enforceSite(auth, input.site)
+    const uid = routeParam(req.params.uid)
+    const [sourceRows] = await pool.query<RowDataPacket[]>(
+      `SELECT e.uid,COALESCE(e.identity_uid,e.uid) identityUid,s.code site FROM employees e JOIN sites s ON s.id=e.current_site_id WHERE e.uid=?`, [uid]
+    )
+    if (!sourceRows[0]) throw new ApiError(404, 'Karyawan tidak ditemukan.')
+    enforceSite(auth, sourceRows[0].site)
+    const identityUid = String(sourceRows[0].identityUid)
+    const photoId = await fileId(input.photoUid)
+    conn = await pool.getConnection()
+    await conn.beginTransaction()
+    await lockEmployeeIdentity(conn, identityUid)
+    const [periodRows] = await conn.query<RowDataPacket[]>(
+      `SELECT e.id,e.uid,e.employee_number employeeNumber,e.previous_employee_id previousEmployeeId,
+              es.code employeeStatus,DATE_FORMAT(e.resign_date,'%Y-%m-%d') resignDate,s.code site
+         FROM employees e JOIN employee_statuses es ON es.id=e.employee_status_id JOIN sites s ON s.id=e.current_site_id
+        WHERE e.identity_uid=? OR e.uid=? ORDER BY e.id FOR UPDATE`, [identityUid, identityUid]
+    )
+    const source = periodRows.find(row => row.uid === uid)
+    if (!source) throw new ApiError(409, 'Data karyawan berubah. Muat ulang sebelum melanjutkan.')
+    enforceSite(auth, source.site)
+    const periods = periodRows.map(row => ({ id: Number(row.id), employeeStatus: String(row.employeeStatus), resignDate: row.resignDate == null ? null : String(row.resignDate), previousEmployeeId: row.previousEmployeeId == null ? null : Number(row.previousEmployeeId) }))
+    assertEmployeeRehireAllowed({ source: periods.find(row => row.id === Number(source.id))!, periods, joinDate: input.joinDate, joinDateTraining: input.joinDateTraining, joinDateBorong: input.joinDateBorong, confirmation: body.confirmation, employeeNumber: String(source.employeeNumber) })
+    const ids = periods.map(row => row.id)
+    const placeholders = ids.map(() => '?').join(',')
+    const [contracts] = await conn.query<RowDataPacket[]>(`SELECT id FROM employee_contracts WHERE employee_id IN (${placeholders}) AND status IN ('DRAFT','SCHEDULED','ACTIVE') FOR UPDATE`, ids)
+    if (contracts.length) throw new ApiError(409, 'Selesaikan atau batalkan kontrak lama yang masih terbuka sebelum masuk kembali.')
+    const [mutations] = await conn.query<RowDataPacket[]>(`SELECT id FROM scheduled_employee_mutations WHERE employee_id IN (${placeholders}) AND status IN ('SCHEDULED','FAILED') FOR UPDATE`, ids)
+    const [statusChanges] = await conn.query<RowDataPacket[]>(`SELECT id FROM scheduled_employee_status_changes WHERE employee_id IN (${placeholders}) AND status IN ('SCHEDULED','FAILED') FOR UPDATE`, ids)
+    if (mutations.length || statusChanges.length) throw new ApiError(409, 'Selesaikan atau batalkan jadwal mutasi/status lama sebelum masuk kembali.')
+    const created = await createEmployeeInTransaction(conn, input, auth, req, undefined, { identityUid, previousEmployeeId: Number(source.id) })
+    if (photoId) await conn.execute('UPDATE employees SET photo_file_id=? WHERE uid=?', [photoId, created.uid])
+    await writeAudit({ auth, request: req, action: 'OTHER', table: 'employees', recordUid: created.uid, description: `Mendaftarkan masuk kembali dari ${source.employeeNumber} menjadi ${created.employeeNumber}.`, afterData: { previousEmployeeUid: uid, employeeUid: created.uid } }, conn)
+    await conn.commit()
+    res.status(201).json(created)
+  } catch (error) {
+    if (conn) await conn.rollback()
+    if (error instanceof EmployeeNumberSequenceExhaustedError) return next(new ApiError(422, error.message))
+    if ((error as { code?: string }).code === 'ER_DUP_ENTRY') return next(new ApiError(409, 'Pendaftaran masuk kembali sudah dibuat atau identitas sudah digunakan. Muat ulang data karyawan.'))
+    next(error)
+  } finally { conn?.release() }
+})
 
 employeesRouter.post(
   '/',
@@ -3247,18 +3343,29 @@ employeesRouter.post('/:uid/registration-correction', requirePermission('employe
 })
 
 employeesRouter.patch('/:uid', requirePermission('employees.manage'), async (req, res, next) => {
+  let conn: PoolConnection | undefined
   try {
-    const input = employeeInput.parse(req.body); const auth = res.locals.auth as AuthContext; const uid = routeParam(req.params.uid); const current = await employeeAccess(uid, auth, true); enforceSite(auth, input.site); const photoId = await fileId(input.photoUid)
+    const input = employeeInput.parse(req.body); const auth = res.locals.auth as AuthContext; const uid = routeParam(req.params.uid); let current = await employeeAccess(uid, auth, true); enforceSite(auth, input.site); const photoId = await fileId(input.photoUid)
+    conn = await pool.getConnection()
+    await conn.beginTransaction()
+    const identityUid = String(current.identityUid ?? uid)
+    await lockEmployeeIdentity(conn, identityUid)
+    current = await employeeAccess(uid, auth, true, conn, true)
     if (input.joinDate !== current.joinDate) throw new ApiError(422, 'Tanggal bergabung hanya dapat diubah melalui Koreksi Data Registrasi.')
     const joinDateTraining = input.joinDateTraining === undefined ? current.joinDateTraining : input.joinDateTraining
     const joinDateBorong = input.joinDateBorong === undefined ? current.joinDateBorong : input.joinDateBorong
     const joinIssue = employeeJoinDateIssue({ ...input, joinDateTraining, joinDateBorong })
     if (joinIssue) throw new ApiError(422, joinIssue.message)
     const pocokan = resolvePocokan(input, current)
-    await pool.execute(`UPDATE employees SET is_pocokan=?,origin_factory=?,full_name=?,nickname=?,national_id_number=?,family_card_number=?,gender=?,birth_place=?,birth_date=?,marital_status=?,religion=?,education_level=?,address=?,rtrw=?,kelurahan=?,kecamatan=?,city=?,province=?,postal_code=?,phone=?,email=?,emergency_contact_name=?,emergency_contact_phone=?,emergency_contact_relation=?,bank_name=?,bank_account_number=?,bank_account_name=?,tax_number=?,bpjs_health_number=?,bpjs_employment_number=?,join_date=?,join_date_training=IF(?,?,join_date_training),join_date_borong=IF(?,?,join_date_borong),permanent_date=?,photo_file_id=?,notes=IF(${legacyImportSql('employees')},JSON_SET(notes,'$.operationalNotes',?),?),updated_by=? WHERE id=?`, [pocokan.isPocokan,pocokan.originFactory,input.fullName,empty(input.nickname),empty(input.nationalIdNumber),empty(input.familyCardNumber),input.gender,empty(input.birthPlace),empty(input.birthDate),empty(input.maritalStatus),empty(input.religion),input.educationLevel,empty(input.address),empty(input.rtrw),empty(input.kelurahan),empty(input.kecamatan),empty(input.city),empty(input.province),empty(input.postalCode),empty(input.phone),empty(input.email),empty(input.emergencyContactName),empty(input.emergencyContactPhone),empty(input.emergencyContactRelation),empty(input.bankName),empty(input.bankAccountNumber),empty(input.bankAccountName),empty(input.taxNumber),empty(input.bpjsHealthNumber),empty(input.bpjsEmploymentNumber),input.joinDate,input.joinDateTraining !== undefined,input.joinDateTraining ?? null,input.joinDateBorong !== undefined,input.joinDateBorong ?? null,empty(input.permanentDate),photoId,employeeNoteInput(input.notes),employeeNoteInput(input.notes),auth.id,current.id])
-    await writeAudit({ auth, request: req, siteId: current.siteId, action: 'UPDATE', table: 'employees', recordId: current.id, recordUid: uid, description: `Memperbarui karyawan ${current.employeeNumber}.`, beforeData: resolvePocokan({}, current), afterData: pocokan })
+    await claimEmployeeIdentityKeys(conn, { identityUid, nationalIdNumber: input.nationalIdNumber, email: input.email })
+    await conn.execute(`UPDATE employees SET is_pocokan=?,origin_factory=?,full_name=?,nickname=?,national_id_number=?,family_card_number=?,gender=?,birth_place=?,birth_date=?,marital_status=?,religion=?,education_level=?,address=?,rtrw=?,kelurahan=?,kecamatan=?,city=?,province=?,postal_code=?,phone=?,email=?,emergency_contact_name=?,emergency_contact_phone=?,emergency_contact_relation=?,bank_name=?,bank_account_number=?,bank_account_name=?,tax_number=?,bpjs_health_number=?,bpjs_employment_number=?,join_date=?,join_date_training=IF(?,?,join_date_training),join_date_borong=IF(?,?,join_date_borong),permanent_date=?,photo_file_id=?,notes=IF(${legacyImportSql('employees')},JSON_SET(notes,'$.operationalNotes',?),?),updated_by=? WHERE id=?`, [pocokan.isPocokan,pocokan.originFactory,input.fullName,empty(input.nickname),empty(input.nationalIdNumber),empty(input.familyCardNumber),input.gender,empty(input.birthPlace),empty(input.birthDate),empty(input.maritalStatus),empty(input.religion),input.educationLevel,empty(input.address),empty(input.rtrw),empty(input.kelurahan),empty(input.kecamatan),empty(input.city),empty(input.province),empty(input.postalCode),empty(input.phone),empty(input.email),empty(input.emergencyContactName),empty(input.emergencyContactPhone),empty(input.emergencyContactRelation),empty(input.bankName),empty(input.bankAccountNumber),empty(input.bankAccountName),empty(input.taxNumber),empty(input.bpjsHealthNumber),empty(input.bpjsEmploymentNumber),input.joinDate,input.joinDateTraining !== undefined,input.joinDateTraining ?? null,input.joinDateBorong !== undefined,input.joinDateBorong ?? null,empty(input.permanentDate),photoId,employeeNoteInput(input.notes),employeeNoteInput(input.notes),auth.id,current.id])
+    await writeAudit({ auth, request: req, siteId: current.siteId, action: 'UPDATE', table: 'employees', recordId: current.id, recordUid: uid, description: `Memperbarui karyawan ${current.employeeNumber}.`, beforeData: resolvePocokan({}, current), afterData: pocokan }, conn)
+    await conn.commit()
     res.status(204).end()
-  } catch (error) { next(error) }
+  } catch (error) {
+    if (conn) await conn.rollback()
+    next(error)
+  } finally { conn?.release() }
 })
 
 employeesRouter.get('/:uid/histories', requirePermission('employees.view'), async (req, res, next) => {

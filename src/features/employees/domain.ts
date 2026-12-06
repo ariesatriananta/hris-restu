@@ -62,6 +62,10 @@ export interface MockFileAttachment {
   url?: string
 }
 export interface Employee {
+  previousEmployeeUid?: string | null
+  previousEmployeeNumber?: string | null
+  nextEmployeeUid?: string | null
+  nextEmployeeNumber?: string | null
   contractSummary?: {
     uid: string
     contractNumber: string

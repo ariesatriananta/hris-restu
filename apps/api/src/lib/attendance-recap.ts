@@ -399,6 +399,18 @@ export async function loadAttendanceRecapProjection(
       } else {
         stat.missingExpected += 1
         stat.reasons.add('Record Attendance yang diwajibkan belum tersedia.')
+        // Show the calendar without treating it as a finalized attendance record.
+        if (calendar.dayType === 'HOLIDAY') {
+          details.push(
+            mapDetail(row, {
+              status: 'HOLIDAY',
+              virtual: true,
+              dayType: calendar.dayType,
+              reasonType: calendar.reasonType,
+              calendarName: calendar.name,
+            })
+          )
+        }
       }
       continue
     }

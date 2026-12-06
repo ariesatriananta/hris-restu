@@ -996,3 +996,11 @@ jumlah hari Alpha/Izin`. Kalkulasi dibulatkan `HALF_UP` ke Rp1 per komponen
 - Penyimpanan batch atomik dan memeriksa ulang seluruh baris. Tanggal hari ini mengikuti lifecycle individual; tanggal mendatang mengikuti jadwal perubahan status dan cron yang sudah ada. Kontrak EXPIRED hanya melalui penutupan hari ini bagi karyawan ACTIVE.
 - Resign menghasilkan RESIGNED; PHK/terminasi menghasilkan INACTIVE. Jadwal mutasi/status terbuka harus diselesaikan terlebih dahulu. Hak akses employees.manage dan scope site tetap berlaku.
 - Panduan operasional dan batasan: [BATCH_EMPLOYEE_EXIT.md](BATCH_EMPLOYEE_EXIT.md).
+
+### Masuk kembali setelah Resign (6 Desember 2026)
+
+- Aksi **Daftarkan Masuk Kembali** membuat record kepegawaian dan Employee ID baru, berstatus INACTIVE dengan histori INITIAL baru. Data lama tetap RESIGNED; Attendance, Produksi, Payroll, kontrak, penugasan, dan dokumen lama tidak dipindahkan.
+- Identitas orang terhubung melalui `identity_uid` dan periode sebelumnya melalui `previous_employee_id`. NIK/email yang pernah diklaim hanya boleh digunakan oleh identitas yang sama; registrasi biasa, import, konversi rekrutmen, dan edit profil memakai registry yang sama.
+- Hanya sumber RESIGNED bertanggal resign yang diketahui. Tanggal masuk baru wajib setelah seluruh tanggal resign sebelumnya. Seluruh periode sebelumnya harus RESIGNED, tanpa kontrak DRAFT/SCHEDULED/ACTIVE maupun jadwal mutasi/status terbuka. Satu periode lama hanya boleh mempunyai satu penerus; klik ganda atau permintaan bersamaan tidak boleh membuat dua penerus.
+- Form menyalin identitas/kontak untuk diperiksa ulang; penempatan dan tanggal kerja baru ditentukan ulang. Penanda Pocokan default Tidak dan dapat diisi ulang. Aktivasi, kontrak, Shift, dan pekerjaan baru mengikuti onboarding biasa. Relasi antarperiode hanya terlihat sesuai izin dan scope site; endpoint membuat tetap memerlukan `employees.manage`.
+- Periode yang terhubung masuk kembali tidak boleh dihapus permanen. Migration Owner `db/migrations/20261206_employee_rehire.sql` wajib dijalankan saat seluruh writer berhenti sebelum seluruh API baru dipasang; registry dibackfill dan diverifikasi sebelum unique NIK/email lama dilepas. SQL import/seed manual lama harus disesuaikan untuk registry sebelum digunakan lagi.

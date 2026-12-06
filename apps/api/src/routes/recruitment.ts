@@ -14,6 +14,7 @@ import {
   reserveEmployeeNumber,
 } from '../lib/employee-number.js'
 import { ApiError } from '../lib/errors.js'
+import { claimEmployeeIdentityKeys } from '../lib/employee-identity.js'
 import { educationLevelSchema } from '../lib/education-level.js'
 import {
   deleteEmployeeRecruitmentObject,
@@ -781,6 +782,11 @@ recruitmentRouter.post(
         joinDate: input.joinDate,
       })
       const photoFileId = copiedFileIds.get('PHOTO') ?? null
+      await claimEmployeeIdentityKeys(conn, {
+        identityUid: employeeUid,
+        nationalIdNumber: input.nationalIdNumber,
+        email: input.email,
+      })
       const [employeeInsert] = await conn.execute<ResultSetHeader>(
         `INSERT INTO employees(
           uid,employee_number,employee_type_id,employee_status_id,current_site_id,

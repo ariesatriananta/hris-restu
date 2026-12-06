@@ -228,6 +228,20 @@ describe('hapus permanen karyawan', () => {
     expect(mocks.execute).not.toHaveBeenCalled()
   })
 
+  it('keeps linked rehire employment periods out of permanent deletion', async () => {
+    mocks.query.mockResolvedValueOnce([[employee]])
+      .mockResolvedValueOnce([[{ ...emptyMetrics, rehireLinks: 1 }]])
+    const preview = await request(`/${employee.uid}/deletion-preview`)
+    expect(preview.status).toBe(200)
+    expect(await preview.json()).toMatchObject({ canDelete: false, blockers: [expect.stringContaining('masuk kembali')] })
+    mocks.query.mockResolvedValueOnce([[employee]])
+      .mockResolvedValueOnce([[{ ...emptyMetrics, rehireLinks: 1 }]])
+    const deletion = await request(`/${employee.uid}`, { method: 'DELETE', body: { confirmation: employee.employeeNumber, reason: 'Synthetic test deletion.' } })
+    expect(deletion.status).toBe(409)
+    expect(mocks.execute).not.toHaveBeenCalled()
+    expect(mocks.rollback).toHaveBeenCalledOnce()
+  })
+
   it('menolak akun selain SUPER_ADMIN walaupun memiliki izin kelola karyawan', async () => {
     setAuth({ roles: ['HR_OFFICER'], permissions: ['employees.manage'] })
 
