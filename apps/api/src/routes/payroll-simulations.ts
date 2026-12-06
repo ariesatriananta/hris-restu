@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { pool } from '../db.js'
 import { writeAudit } from '../lib/audit.js'
 import { ApiError } from '../lib/errors.js'
+import { assertBpjsTransferAllowed, loadBpjsTransferCandidates, moveMutableHomeBpjsSettlement } from '../lib/payroll-bpjs-assistance.js'
 import {
   createProcessingRun,
   runDto,
@@ -194,6 +195,58 @@ function requireCompletedRun(run: PayrollRunRow) {
 export const payrollSimulationsRouter = Router()
 payrollSimulationsRouter.use(authenticate)
 
+payrollSimulationsRouter.get('/periods/:periodUid/bpjs-transfers', requirePermission('payroll.view'), async (req, res, next) => {
+  try {
+    const current = await period(res.locals.auth, uuid.parse(req.params.periodUid))
+    res.json({ data: await loadBpjsTransferCandidates(pool, Number(current.id)) })
+  } catch (error) { next(error) }
+})
+
+payrollSimulationsRouter.post('/periods/:periodUid/bpjs-transfers/:employeeUid', requirePermission('payroll.calculate'), async (req, res, next) => {
+  const conn = await pool.getConnection()
+  try {
+    const auth = res.locals.auth as AuthContext
+    enforceMutationAccess(auth)
+    const employeeUid = uuid.parse(req.params.employeeUid)
+    z.object({ confirmed: z.literal(true) }).strict().parse(req.body)
+    await conn.beginTransaction()
+    // Same global policy lock as calculation prevents a home calculation racing a transfer.
+    const current = await period(auth, uuid.parse(req.params.periodUid), true, conn)
+    await conn.query(`SELECT id FROM payroll_bpjs_policies WHERE status='ACTIVE' ORDER BY id FOR UPDATE`)
+    if (!['DRAFT', 'CALCULATED'].includes(String(current.status))) throw new ApiError(409, 'Periode payroll sudah terkunci.')
+    const [employees] = await conn.query<RowDataPacket[]>(`SELECT id FROM employees WHERE uid=? FOR UPDATE`, [employeeUid])
+    if (!employees[0]) throw new ApiError(404, 'Karyawan tidak ditemukan.')
+    const candidates = await loadBpjsTransferCandidates(conn, Number(current.id))
+    const candidate = candidates.find((item) => item.employeeUid === employeeUid)
+    assertBpjsTransferAllowed(candidate)
+    if (!auth.roles.includes('SUPER_ADMIN') && !auth.siteAccess.includes(candidate!.homeSiteCode)) {
+      throw new ApiError(403, 'Pengalihan BPJS memerlukan akses site asal dan tujuan.')
+    }
+    let homeRequiresRecalculation = false
+    if (!candidate!.authorized) {
+      const homePeriodId = await moveMutableHomeBpjsSettlement(conn, { employeeId: Number(employees[0].id), targetPeriodId: Number(current.id), actorId: auth.id })
+      homeRequiresRecalculation = homePeriodId !== null
+      await conn.execute(`INSERT INTO payroll_bpjs_transfer_authorizations
+        (uid,employee_id,contribution_month,home_site_id,target_site_id,target_payroll_period_id,created_by)
+        SELECT UUID(),?,period.bpjs_contribution_month,assistance.home_site_id,period.site_id,period.id,?
+        FROM payroll_periods period JOIN employee_site_assistances assistance
+          ON assistance.employee_id=? AND assistance.host_site_id=period.site_id AND assistance.status='ACTIVE'
+          AND assistance.effective_from<=period.period_end AND (assistance.effective_to IS NULL OR assistance.effective_to>=period.period_start)
+        WHERE period.id=? ORDER BY assistance.effective_from DESC LIMIT 1`, [employees[0].id, auth.id, employees[0].id, current.id])
+      await writeAudit({ auth, module: 'PAYROLL', siteId: Number(current.siteId), action: 'UPDATE', table: 'payroll_bpjs_transfer_authorizations',
+        recordId: Number(employees[0].id), recordUid: employeeUid, description: 'Potongan BPJS dialihkan ke payroll perbantuan; dasar site asal dipertahankan.',
+        afterData: { periodUid: req.params.periodUid, contributionMonth: candidate!.contributionMonth, amount: candidate!.amount, homePeriodRequiresRecalculation: homePeriodId } }, conn)
+    }
+    await conn.commit()
+    res.json({ data: { authorized: true, requiresRecalculation: true, homeRequiresRecalculation } })
+  } catch (error) {
+    await conn.rollback()
+    const code = (error as { code?: string }).code
+    next(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(code ?? '')
+      ? new ApiError(409, 'Payroll sedang berubah. Coba pengalihan BPJS kembali.') : error)
+  } finally { conn.release() }
+})
+
 payrollSimulationsRouter.get(
   '/periods/:periodUid/simulation-meta',
   requirePermission('payroll.view'),
@@ -212,8 +265,8 @@ payrollSimulationsRouter.get(
                 production_section.name productionSection,
                 production_module.name productionModule
          FROM employees e
-         JOIN employee_employment_histories eh ON eh.id=(
-           SELECT latest.id FROM employee_employment_histories latest
+         JOIN operational_employee_employment_histories eh ON eh.id=(
+           SELECT latest.id FROM operational_employee_employment_histories latest
             WHERE latest.employee_id=e.id AND latest.site_id=?
               AND latest.effective_from<=? AND (latest.effective_to IS NULL OR latest.effective_to>=?)
             ORDER BY latest.effective_from DESC,latest.id DESC LIMIT 1)
@@ -339,7 +392,7 @@ payrollSimulationsRouter.post(
       const [employees] = await conn.query<RowDataPacket[]>(
         `SELECT e.id,e.uid FROM employees e
         WHERE e.uid=? AND EXISTS (
-          SELECT 1 FROM employee_employment_histories eh
+          SELECT 1 FROM operational_employee_employment_histories eh
           JOIN employee_types et ON et.id=eh.employee_type_id AND et.code=?
            WHERE eh.employee_id=e.id AND eh.site_id=?
              AND eh.effective_from<=? AND (eh.effective_to IS NULL OR eh.effective_to>=?)
@@ -367,6 +420,14 @@ payrollSimulationsRouter.post(
           422,
           'Jenis komponen Payroll tidak tersedia untuk input manual.'
         )
+      if (types[0].code === 'LOAN') {
+        const [home] = await conn.query<RowDataPacket[]>(
+          `SELECT id FROM employee_employment_histories WHERE employee_id=? AND site_id=?
+           AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?) LIMIT 1`,
+          [employees[0].id, current.siteId, current.periodEnd, current.periodStart]
+        )
+        if (!home[0]) throw new ApiError(422, 'Potongan pinjaman hanya dicatat di payroll site asal.')
+      }
       const manualUid = randomUUID()
       const [inserted] = await conn.execute<ResultSetHeader>(
         `INSERT INTO payroll_period_manual_components(
@@ -808,8 +869,8 @@ payrollSimulationsRouter.get(
         ? uuid.parse(String(req.query.moduleUid))
         : undefined
       const where = ['result.payroll_run_id=?']
-      const placementJoin = `LEFT JOIN employee_employment_histories placement ON placement.id=(
-          SELECT latest.id FROM employee_employment_histories latest
+      const placementJoin = `LEFT JOIN operational_employee_employment_histories placement ON placement.id=(
+          SELECT latest.id FROM operational_employee_employment_histories latest
            WHERE latest.employee_id=result.employee_id AND latest.site_id=result.site_id
              AND latest.effective_from<=? AND (latest.effective_to IS NULL OR latest.effective_to>=?)
            ORDER BY latest.effective_from DESC,latest.id DESC LIMIT 1)

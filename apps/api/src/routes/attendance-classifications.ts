@@ -231,7 +231,7 @@ const classificationSelect = `SELECT acr.uid,e.uid employeeUid,
 const classificationFrom = `FROM attendance_classification_requests acr
   JOIN employees e ON e.id=acr.employee_id
   JOIN sites s ON s.id=acr.site_id
-  JOIN employee_employment_histories eh
+  JOIN operational_employee_employment_histories eh
     ON eh.employee_id=acr.employee_id AND eh.site_id=acr.site_id
    AND eh.effective_from<=acr.start_date
    AND (eh.effective_to IS NULL OR eh.effective_to>=acr.start_date)
@@ -328,11 +328,11 @@ async function approveClassification(
     input.acquiredLocks
   )
   const [assignments] = await conn.query<RowDataPacket[]>(
-    `SELECT esa.id,esa.shift_id shiftId,sh.site_id shiftSiteId,
+    `SELECT esa.id,esa.source_assignment_id sourceAssignmentId,esa.shift_id shiftId,sh.site_id shiftSiteId,
             esa.work_days_json workDays,
             DATE_FORMAT(esa.effective_from,'%Y-%m-%d') effectiveFrom,
             DATE_FORMAT(esa.effective_to,'%Y-%m-%d') effectiveTo,sh.name shiftName
-       FROM employee_shift_assignments esa
+       FROM operational_employee_shift_assignments esa
        JOIN shifts sh ON sh.id=esa.shift_id
       WHERE esa.employee_id=? AND esa.effective_from<=?
         AND (esa.effective_to IS NULL OR esa.effective_to>=?)
@@ -463,7 +463,7 @@ async function approveClassification(
         `UPDATE attendance_classification_details
             SET shift_assignment_id=?,attendance_record_id=?,outcome='APPLIED',
                 notes=NULL,updated_by=? WHERE request_id=? AND business_date=?`,
-        [item.assignment.id, attendanceId, input.auth.id, classification.id, item.date]
+        [item.assignment.sourceAssignmentId ?? null, attendanceId, input.auth.id, classification.id, item.date]
       )
     }
   }
@@ -473,7 +473,7 @@ async function approveClassification(
       `UPDATE attendance_classification_details
           SET shift_assignment_id=?,attendance_record_id=NULL,outcome=?,notes=?,
               updated_by=? WHERE request_id=? AND business_date=?`,
-      [item.assignment.id, holiday ? 'SKIPPED_HOLIDAY' : 'SKIPPED_NON_WORKDAY',
+      [item.assignment.sourceAssignmentId ?? null, holiday ? 'SKIPPED_HOLIDAY' : 'SKIPPED_NON_WORKDAY',
         holiday ? `${item.calendar.name ?? 'Hari libur'} dilewati otomatis.` : 'Hari nonkerja dilewati otomatis.',
         input.auth.id, classification.id, item.date]
     )
@@ -557,17 +557,24 @@ async function createBulkClassificationItem(
 ) {
   assertAttendanceOperationalDate(input.startDate, env.ATTENDANCE_GO_LIVE_DATE)
   const [employees] = await conn.query<RowDataPacket[]>(
-    `SELECT e.id,e.uid,e.current_site_id siteId,s.code site,
+    `SELECT e.id,e.uid,history.site_id siteId,s.code site,
             e.full_name employeeName,es.code employeeStatus,
             es.allows_attendance allowsAttendance
        FROM employees e
        JOIN employee_statuses es ON es.id=e.employee_status_id
-       JOIN sites s ON s.id=e.current_site_id
-      WHERE e.uid=? FOR UPDATE`,
-    [input.employeeUid]
+       JOIN operational_employee_employment_histories history
+         ON history.employee_id=e.id AND history.effective_from<=?
+        AND (history.effective_to IS NULL OR history.effective_to>=?)
+       JOIN sites s ON s.id=history.site_id
+      WHERE e.uid=? AND NOT EXISTS(
+        SELECT 1 FROM operational_employee_employment_histories other_history
+         WHERE other_history.employee_id=e.id AND other_history.site_id<>history.site_id
+           AND other_history.effective_from<=?
+           AND (other_history.effective_to IS NULL OR other_history.effective_to>=?)) FOR UPDATE`,
+    [input.startDate, input.startDate, input.employeeUid, input.endDate, input.startDate]
   )
   const employee = employees[0]
-  if (!employee) throw new ApiError(404, 'Karyawan tidak ditemukan.')
+  if (employees.length !== 1) throw new ApiError(422, 'Penempatan karyawan tidak tersedia untuk seluruh rentang. Pisahkan pengajuan per site kerja.')
   enforceSite(context.auth, employee.site)
   if (employee.site !== context.expectedSite) {
     throw new ApiError(409, 'Karyawan tidak sesuai site yang dipilih.')
@@ -670,11 +677,15 @@ attendanceClassificationsRouter.get(
       const scope = scopeWhere(auth)
       where.push(scope.sql)
       values.push(...scope.params)
-      const today = jakartaBusinessDate()
+      const today = req.query.asOf ? z.string().date().parse(req.query.asOf) : jakartaBusinessDate()
       const from = `FROM employees e
         JOIN employee_types et ON et.id=e.employee_type_id
         JOIN employee_statuses es ON es.id=e.employee_status_id
-        JOIN sites s ON s.id=e.current_site_id`
+        JOIN operational_employee_employment_histories history
+          ON history.employee_id=e.id AND history.effective_from<=?
+         AND (history.effective_to IS NULL OR history.effective_to>=?)
+        JOIN sites s ON s.id=history.site_id`
+      values.unshift(today, today)
       const [countRows] = await pool.query<RowDataPacket[]>(
         `SELECT COUNT(*) total ${from} WHERE ${where.join(' AND ')}`,
         values
@@ -682,7 +693,7 @@ attendanceClassificationsRouter.get(
       const [rows] = await pool.query<RowDataPacket[]>(
         `SELECT e.uid,e.employee_number employeeNumber,e.full_name fullName,
                 et.code employeeType,s.code site,
-                (SELECT sh.name FROM employee_shift_assignments esa
+                (SELECT sh.name FROM operational_employee_shift_assignments esa
                   JOIN shifts sh ON sh.id=esa.shift_id
                  WHERE esa.employee_id=e.id AND esa.effective_from<=?
                    AND (esa.effective_to IS NULL OR esa.effective_to>=?)
@@ -797,7 +808,13 @@ attendanceClassificationsRouter.get(
            JOIN attendance_classification_requests acr ON acr.id=acd.request_id
            LEFT JOIN attendance_records ar ON ar.id=acd.attendance_record_id
            LEFT JOIN employee_shift_assignments esa ON esa.id=acd.shift_assignment_id
-           LEFT JOIN shifts sh ON sh.id=esa.shift_id
+           LEFT JOIN shifts sh ON sh.id=COALESCE(ar.shift_id,esa.shift_id,
+             (SELECT effective_assignment.shift_id
+                FROM operational_employee_shift_assignments effective_assignment
+               WHERE effective_assignment.employee_id=acd.employee_id
+                 AND effective_assignment.effective_from<=acd.business_date
+                 AND (effective_assignment.effective_to IS NULL OR effective_assignment.effective_to>=acd.business_date)
+               ORDER BY effective_assignment.id DESC LIMIT 1))
           WHERE acr.uid=? ORDER BY acd.business_date,acd.id`,
         [uid]
       )
@@ -823,17 +840,24 @@ attendanceClassificationsRouter.post(
       const dates = enumerateDates(input.startDate, input.endDate)
       await conn.beginTransaction()
       const [employees] = await conn.query<RowDataPacket[]>(
-        `SELECT e.id,e.uid,e.current_site_id siteId,s.code site,
+        `SELECT e.id,e.uid,history.site_id siteId,s.code site,
                 e.full_name employeeName,es.code employeeStatus,
                 es.allows_attendance allowsAttendance
            FROM employees e
            JOIN employee_statuses es ON es.id=e.employee_status_id
-           JOIN sites s ON s.id=e.current_site_id
-          WHERE e.uid=? FOR UPDATE`,
-        [input.employeeUid]
+           JOIN operational_employee_employment_histories history
+             ON history.employee_id=e.id AND history.effective_from<=?
+            AND (history.effective_to IS NULL OR history.effective_to>=?)
+           JOIN sites s ON s.id=history.site_id
+          WHERE e.uid=? AND NOT EXISTS(
+            SELECT 1 FROM operational_employee_employment_histories other_history
+             WHERE other_history.employee_id=e.id AND other_history.site_id<>history.site_id
+               AND other_history.effective_from<=?
+               AND (other_history.effective_to IS NULL OR other_history.effective_to>=?)) FOR UPDATE`,
+        [input.startDate, input.startDate, input.employeeUid, input.endDate, input.startDate]
       )
       const employee = employees[0]
-      if (!employee) throw new ApiError(404, 'Karyawan tidak ditemukan.')
+      if (employees.length !== 1) throw new ApiError(422, 'Penempatan karyawan tidak tersedia untuk seluruh rentang. Pisahkan pengajuan per site kerja.')
       enforceSite(auth, employee.site)
       if (
         employee.employeeStatus !== 'ACTIVE' ||

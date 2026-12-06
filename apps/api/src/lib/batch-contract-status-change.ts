@@ -1,3 +1,4 @@
+import { assertNoSiteAssistance } from './employee-site-assistance.js'
 import { randomUUID } from 'node:crypto'
 import type { Request } from 'express'
 import type { RowDataPacket } from 'mysql2'
@@ -41,6 +42,7 @@ export async function scheduleContractStatusChangeOnConnection(
      WHERE c.uid=? FOR UPDATE`, [item.contractUid])
   const contract = rows[0]
   if (!contract) throw new ApiError(404, 'Kontrak tidak ditemukan.')
+  await assertNoSiteAssistance(conn, Number(contract.employee_id), item.effectiveDate)
   enforceSite(auth, contract.site)
   if (contract.status !== 'ACTIVE' || contract.employeeStatus !== 'ACTIVE')
     throw new ApiError(422, 'Jadwal hanya dapat dibuat dari kontrak Aktif milik karyawan Aktif.')
@@ -75,6 +77,7 @@ async function processItem(conn: PoolConnection, item: StatusChange, auth: AuthC
       JOIN sites s ON s.id=e.current_site_id WHERE c.uid=? FOR UPDATE`, [item.contractUid])
   const contract = rows[0]
   if (!contract) throw new ApiError(404, 'Kontrak tidak ditemukan.')
+  await assertNoSiteAssistance(conn, Number(contract.employee_id), item.effectiveDate)
   enforceSite(auth, contract.site)
   if (contract.employeeStatus !== 'ACTIVE') throw new ApiError(409, 'Status karyawan sudah tidak Aktif.')
   const [newer] = await conn.query<RowDataPacket[]>(

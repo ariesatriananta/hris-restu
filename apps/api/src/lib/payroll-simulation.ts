@@ -1,3 +1,4 @@
+import { bpjsChargeScopeSql, bpjsHomeSiteSql } from './payroll-bpjs-assistance.js'
 import { pieceRateProductionScope } from './payroll-production-scope.js'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
 import type { PoolConnection } from 'mysql2/promise'
@@ -161,7 +162,7 @@ async function assertNoTimeBasedRecurringComponents(
   const [rows] = await conn.query<RowDataPacket[]>(
     `SELECT COUNT(DISTINCT component.id) total
        FROM employee_payroll_components component
-       JOIN employee_employment_histories history
+       JOIN operational_employee_employment_histories history
          ON history.employee_id=component.employee_id AND history.site_id=?
         AND history.effective_from<=? AND (history.effective_to IS NULL OR history.effective_to>=?)
        JOIN employee_types employee_type
@@ -392,7 +393,7 @@ async function calculateWeeklyTimeBasedRun(
             e.bank_name,e.bank_account_number,e.bank_account_name,?,?
        FROM (
          SELECT DISTINCT history.employee_id
-           FROM employee_employment_histories history
+           FROM operational_employee_employment_histories history
            JOIN employee_types employee_type
              ON employee_type.id=history.employee_type_id AND employee_type.code=?
            JOIN employee_statuses employee_status
@@ -401,9 +402,9 @@ async function calculateWeeklyTimeBasedRun(
             AND (history.effective_to IS NULL OR history.effective_to>=?)
        ) population
        JOIN employees e ON e.id=population.employee_id
-       JOIN employee_employment_histories snapshot_history ON snapshot_history.id=(
+       JOIN operational_employee_employment_histories snapshot_history ON snapshot_history.id=(
          SELECT candidate.id
-           FROM employee_employment_histories candidate
+           FROM operational_employee_employment_histories candidate
            JOIN employee_types candidate_type
              ON candidate_type.id=candidate.employee_type_id AND candidate_type.code=?
           WHERE candidate.employee_id=population.employee_id AND candidate.site_id=?
@@ -448,7 +449,7 @@ async function calculateWeeklyTimeBasedRun(
   await conn.execute(
     `INSERT INTO payroll_time_details(
        uid,payroll_employee_result_id,attendance_record_id,
-       employee_daily_rate_history_id,business_date,attendance_status_snapshot,
+       employee_daily_rate_history_id,site_assistance_id,business_date,attendance_status_snapshot,
        calendar_day_type_snapshot,is_scheduled,is_payable,daily_rate_snapshot,
        amount_snapshot,worked_minutes_snapshot,warning_code,created_by,updated_by
      )
@@ -457,10 +458,10 @@ async function calculateWeeklyTimeBasedRun(
        UNION ALL SELECT DATE_ADD(business_date,INTERVAL 1 DAY)
          FROM dates WHERE business_date<?
      ), eligible AS (
-       SELECT dates.business_date,result.id result_id,result.employee_id,result.site_id
+       SELECT dates.business_date,result.id result_id,result.employee_id,result.site_id,history.site_assistance_id
          FROM dates
          JOIN payroll_employee_results result ON result.payroll_run_id=?
-         JOIN employee_employment_histories history
+         JOIN operational_employee_employment_histories history
            ON history.employee_id=result.employee_id AND history.site_id=result.site_id
           AND history.effective_from<=dates.business_date
           AND (history.effective_to IS NULL OR history.effective_to>=dates.business_date)
@@ -469,10 +470,11 @@ async function calculateWeeklyTimeBasedRun(
          JOIN employee_statuses employee_status
            ON employee_status.id=history.employee_status_id AND employee_status.allows_attendance=1
      )
-     SELECT UUID(),eligible.result_id,attendance.id,rate.id,eligible.business_date,
+     SELECT UUID(),eligible.result_id,attendance.id,
+            IF(assistance.id IS NULL,rate.id,NULL),assistance.id,eligible.business_date,
             COALESCE(attendance.attendance_status,'NOT_RECORDED'),
             COALESCE(attendance.calendar_day_type,'NOT_RECORDED'),
-            EXISTS(SELECT 1 FROM employee_shift_assignments assignment
+            EXISTS(SELECT 1 FROM operational_employee_shift_assignments assignment
               JOIN shifts shift_row ON shift_row.id=assignment.shift_id
              WHERE assignment.employee_id=eligible.employee_id
                AND shift_row.site_id=eligible.site_id
@@ -480,8 +482,8 @@ async function calculateWeeklyTimeBasedRun(
                AND (assignment.effective_to IS NULL OR assignment.effective_to>=eligible.business_date)
                AND JSON_CONTAINS(assignment.work_days_json,
                  CAST((((DAYOFWEEK(eligible.business_date)+5)%7)+1) AS CHAR),'$')),
-            COALESCE(attendance.attendance_status='PRESENT',0),rate.daily_rate,
-            CASE WHEN attendance.attendance_status='PRESENT' THEN rate.daily_rate ELSE 0 END,
+            COALESCE(attendance.attendance_status='PRESENT',0),COALESCE(assistance.training_daily_rate,rate.daily_rate),
+            CASE WHEN attendance.attendance_status='PRESENT' THEN COALESCE(assistance.training_daily_rate,rate.daily_rate) ELSE 0 END,
             attendance.worked_minutes,
             CASE WHEN attendance.attendance_status='PRESENT'
                        AND attendance.calendar_day_type<>'WORKDAY'
@@ -491,9 +493,12 @@ async function calculateWeeklyTimeBasedRun(
          ON attendance.employee_id=eligible.employee_id
         AND attendance.site_id=eligible.site_id
         AND attendance.business_date=eligible.business_date
-       JOIN employee_daily_rate_histories rate
+       LEFT JOIN employee_site_assistances assistance ON assistance.id=eligible.site_assistance_id
+        AND assistance.training_daily_rate IS NOT NULL
+       LEFT JOIN employee_daily_rate_histories rate
          ON rate.employee_id=eligible.employee_id AND rate.site_id=eligible.site_id
-        AND rate.employee_type_code=? AND rate.status='ACTIVE'`,
+        AND rate.employee_type_code=? AND rate.status='ACTIVE'
+      WHERE assistance.training_daily_rate IS NOT NULL OR rate.id IS NOT NULL`,
     [
       run.periodStart,
       run.periodEnd,
@@ -568,7 +573,7 @@ async function calculateWeeklyTimeBasedRun(
           AND transaction_row.status='POSTED'
           AND transaction_row.business_date BETWEEN ? AND ?
           AND EXISTS (
-            SELECT 1 FROM employee_employment_histories production_history
+            SELECT 1 FROM operational_employee_employment_histories production_history
             JOIN employee_types production_employee_type
               ON production_employee_type.id=production_history.employee_type_id
              AND production_employee_type.code='TRAINING'
@@ -687,7 +692,7 @@ async function calculateMonthlyTimeBasedRun(
             e.bank_name,e.bank_account_number,e.bank_account_name,?,?
        FROM (
          SELECT DISTINCT history.employee_id
-           FROM employee_employment_histories history
+           FROM operational_employee_employment_histories history
            JOIN employee_types employee_type
              ON employee_type.id=history.employee_type_id AND employee_type.code='BULANAN'
            JOIN employee_statuses employee_status
@@ -696,9 +701,9 @@ async function calculateMonthlyTimeBasedRun(
             AND (history.effective_to IS NULL OR history.effective_to>=?)
        ) population
        JOIN employees e ON e.id=population.employee_id
-       JOIN employee_employment_histories snapshot_history ON snapshot_history.id=(
+       JOIN operational_employee_employment_histories snapshot_history ON snapshot_history.id=(
          SELECT candidate.id
-           FROM employee_employment_histories candidate
+           FROM operational_employee_employment_histories candidate
            JOIN employee_types candidate_type
              ON candidate_type.id=candidate.employee_type_id AND candidate_type.code='BULANAN'
           WHERE candidate.employee_id=population.employee_id AND candidate.site_id=?
@@ -754,7 +759,7 @@ async function calculateMonthlyTimeBasedRun(
        SELECT dates.business_date,result.id result_id,result.employee_id,result.site_id
          FROM dates
          JOIN payroll_employee_results result ON result.payroll_run_id=?
-         JOIN employee_employment_histories history
+         JOIN operational_employee_employment_histories history
            ON history.employee_id=result.employee_id AND history.site_id=result.site_id
           AND history.effective_from<=dates.business_date
           AND (history.effective_to IS NULL OR history.effective_to>=dates.business_date)
@@ -771,7 +776,7 @@ async function calculateMonthlyTimeBasedRun(
               (attendance.calendar_day_type='WORKDAY' AND (
                 attendance.calendar_reason_type='WORKDAY_OVERRIDE'
                 OR EXISTS(
-                  SELECT 1 FROM employee_shift_assignments assignment
+                  SELECT 1 FROM operational_employee_shift_assignments assignment
                   JOIN shifts shift_row ON shift_row.id=assignment.shift_id
                    AND shift_row.site_id=eligible.site_id
                   WHERE assignment.employee_id=eligible.employee_id
@@ -842,7 +847,7 @@ async function calculateMonthlyTimeBasedRun(
                 ) THEN 0
                 ELSE COALESCE(JSON_CONTAINS((
                   SELECT assignment.work_days_json
-                    FROM employee_shift_assignments assignment
+                    FROM operational_employee_shift_assignments assignment
                     JOIN shifts shift_row ON shift_row.id=assignment.shift_id
                      AND shift_row.site_id=result.site_id
                    WHERE assignment.employee_id=result.employee_id
@@ -1083,12 +1088,12 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
     if (run.payrollBasis === 'TIME_BASED') {
       await conn.query(
         `SELECT assignment.id
-           FROM employee_shift_assignments assignment
+           FROM operational_employee_shift_assignments assignment
            JOIN shifts shift_row ON shift_row.id=assignment.shift_id AND shift_row.site_id=?
           WHERE assignment.effective_from<=?
             AND (assignment.effective_to IS NULL OR assignment.effective_to>=?)
             AND EXISTS (
-              SELECT 1 FROM employee_employment_histories shift_history
+              SELECT 1 FROM operational_employee_employment_histories shift_history
                WHERE shift_history.employee_id=assignment.employee_id
                  AND shift_history.site_id=?
                  AND shift_history.effective_from<=?
@@ -1118,7 +1123,7 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
         await conn.query(
           `SELECT salary.id FROM employee_salary_histories salary
             WHERE salary.status='ACTIVE' AND EXISTS (
-                SELECT 1 FROM employee_employment_histories salary_history
+                SELECT 1 FROM operational_employee_employment_histories salary_history
                  WHERE salary_history.employee_id=salary.employee_id
                    AND salary_history.site_id=?
                    AND salary_history.effective_from<=?
@@ -1160,9 +1165,9 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
     )
     if (Number(run.deductBpjs) === 1) {
       await conn.query(`SELECT id FROM payroll_bpjs_policies WHERE policy_year=YEAR(?) AND status='ACTIVE' FOR UPDATE`,[`${run.bpjsContributionMonth}-01`])
-      await conn.query(`SELECT id FROM site_minimum_wages WHERE site_id=? AND wage_year=YEAR(?) AND status='ACTIVE' FOR UPDATE`,[run.siteId,`${run.bpjsContributionMonth}-01`])
+      await conn.query(`SELECT id FROM site_minimum_wages WHERE wage_year=YEAR(?) AND status='ACTIVE' FOR UPDATE`,[`${run.bpjsContributionMonth}-01`])
       await conn.query(`SELECT id FROM employee_bpjs_enrollments FOR UPDATE`)
-      await conn.query(`SELECT id FROM payroll_bpjs_monthly_settlements WHERE site_id=? AND contribution_month=? FOR UPDATE`,[run.siteId,`${run.bpjsContributionMonth}-01`])
+      await conn.query(`SELECT id FROM payroll_bpjs_monthly_settlements WHERE contribution_month=? FOR UPDATE`,[`${run.bpjsContributionMonth}-01`])
     }
     await conn.query(
       `SELECT id FROM payroll_period_manual_components
@@ -1252,9 +1257,9 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
             WHERE manual.payroll_period_id=? AND manual.status='ACTIVE'
          ) population
          JOIN employees e ON e.id=population.employee_id
-         JOIN employee_employment_histories eh ON eh.id=(
+         JOIN payroll_employee_snapshot_histories eh ON eh.id=(
            SELECT historical.id
-             FROM employee_employment_histories historical
+             FROM payroll_employee_snapshot_histories historical
              JOIN employee_types historical_type
                ON historical_type.id=historical.employee_type_id
               AND historical_type.payroll_basis='PIECE_RATE'
@@ -1403,7 +1408,11 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
          JOIN employee_payroll_components epc ON epc.employee_id=result.employee_id
          JOIN payroll_component_types pct ON pct.id=epc.payroll_component_type_id
         WHERE result.payroll_run_id=? AND epc.is_active=1
-          AND epc.effective_from<=? AND (epc.effective_to IS NULL OR epc.effective_to>=?)`,
+          AND epc.effective_from<=? AND (epc.effective_to IS NULL OR epc.effective_to>=?)
+          AND EXISTS (SELECT 1 FROM employee_employment_histories home_component
+            WHERE home_component.employee_id=result.employee_id AND home_component.site_id=result.site_id
+              AND home_component.effective_from<=(SELECT period_end FROM payroll_periods WHERE id=result.payroll_period_id)
+              AND (home_component.effective_to IS NULL OR home_component.effective_to>=(SELECT period_start FROM payroll_periods WHERE id=result.payroll_period_id)))`,
       [auth.id, auth.id, run.id, run.periodEnd, run.periodStart]
     )
     await conn.execute(
@@ -1427,13 +1436,13 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
       await conn.execute(
         `INSERT IGNORE INTO payroll_bpjs_monthly_settlements(uid,employee_id,site_id,contribution_month,payroll_period_id,created_by)
          SELECT UUID(),result.employee_id,result.site_id,?,result.payroll_period_id,?
-           FROM payroll_employee_results result WHERE result.payroll_run_id=?`,
+           FROM payroll_employee_results result WHERE result.payroll_run_id=? AND ${bpjsChargeScopeSql()}`,
         [contributionDate,auth.id,run.id]
       )
       const [conflicts]=await conn.query<RowDataPacket[]>(
         `SELECT COUNT(*) total FROM payroll_employee_results result
          JOIN payroll_bpjs_monthly_settlements settlement ON settlement.employee_id=result.employee_id AND settlement.contribution_month=?
-         WHERE result.payroll_run_id=? AND settlement.payroll_period_id<>result.payroll_period_id`,
+         WHERE result.payroll_run_id=? AND ${bpjsChargeScopeSql()} AND settlement.payroll_period_id<>result.payroll_period_id`,
         [contributionDate,run.id]
       )
       if(Number(conflicts[0]?.total??0)>0)throw new ApiError(409,'Potongan BPJS bulan iuran ini sudah dialokasikan ke periode Payroll lain.')
@@ -1488,13 +1497,14 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
         FROM payroll_employee_results result
         JOIN payroll_bpjs_monthly_settlements settlement ON settlement.employee_id=result.employee_id AND settlement.contribution_month=? AND settlement.payroll_period_id=result.payroll_period_id
         JOIN payroll_bpjs_policies policy ON policy.policy_year=YEAR(?) AND policy.status='ACTIVE'
-        JOIN site_minimum_wages wage ON wage.site_id=result.site_id AND wage.wage_year=YEAR(?) AND wage.status='ACTIVE'
+        JOIN site_minimum_wages wage ON wage.site_id=${bpjsHomeSiteSql()} AND wage.wage_year=YEAR(?) AND wage.status='ACTIVE'
         LEFT JOIN employee_bpjs_enrollments enrollment ON enrollment.id=(SELECT latest.id FROM employee_bpjs_enrollments latest WHERE latest.employee_id=result.employee_id ORDER BY latest.id DESC LIMIT 1)
         WHERE result.payroll_run_id=?`,
         [contributionDate,auth.id,auth.id,contributionDate,contributionDate,contributionDate,run.id]
       )
       const [bpjsCounts]=await conn.query<RowDataPacket[]>(`SELECT COUNT(*) total FROM payroll_employee_bpjs_details detail JOIN payroll_employee_results result ON result.id=detail.payroll_employee_result_id WHERE result.payroll_run_id=?`,[run.id])
-      const expectedBpjs=Number(resultCountRows[0]?.total??0)
+      const [expectedRows]=await conn.query<RowDataPacket[]>(`SELECT COUNT(*) total FROM payroll_employee_results result WHERE result.payroll_run_id=? AND ${bpjsChargeScopeSql()}`,[run.id])
+      const expectedBpjs=Number(expectedRows[0]?.total??0)
       if(Number(bpjsCounts[0]?.total??0)!==expectedBpjs)throw new ApiError(409,'Snapshot BPJS tidak lengkap. Periksa kebijakan BPJS dan UMK site.')
       await conn.execute(`UPDATE payroll_employee_bpjs_details SET total_employee_deduction=health_employee_amount+jht_employee_amount+jp_employee_amount,total_employer_contribution=health_employer_amount+jht_employer_amount+jkk_employer_amount+jkm_employer_amount+jp_employer_amount WHERE payroll_employee_result_id IN (SELECT id FROM payroll_employee_results WHERE payroll_run_id=?)`,[run.id])
       await conn.execute(
@@ -1560,6 +1570,12 @@ export async function calculatePayrollRun(runId: number, auth: AuthContext) {
         WHERE result.payroll_run_id=?`,
       [run.id]
     )
+    const [negativeTransfers] = await conn.query<RowDataPacket[]>(
+      `SELECT COUNT(*) insufficientCount FROM payroll_employee_results result
+       JOIN payroll_bpjs_transfer_authorizations transfer ON transfer.employee_id=result.employee_id
+         AND transfer.target_payroll_period_id=result.payroll_period_id
+       WHERE result.payroll_run_id=? AND result.net_pay<0`, [run.id])
+    if (Number(negativeTransfers[0]?.insufficientCount ?? 0)>0) throw new ApiError(409, 'Penghasilan tujuan tidak cukup untuk potongan BPJS. Periksa pengalihan BPJS.')
     await conn.execute(
       `UPDATE production_transactions pt
          JOIN payroll_production_details detail ON detail.production_transaction_id=pt.id

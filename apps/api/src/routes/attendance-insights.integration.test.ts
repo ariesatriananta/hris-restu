@@ -103,7 +103,7 @@ describe('Attendance insights API', () => {
           [{ nationalHolidayCount: 17, collectiveLeaveAvailableCount: 8 }],
         ]
       }
-      if (sql.includes('FROM employee_employment_histories h')) {
+      if (sql.includes('FROM operational_employee_employment_histories h')) {
         return [
           [
             {
@@ -212,7 +212,7 @@ describe('Attendance insights API', () => {
       if (sql.includes('FROM attendance_calendar_events')) {
         return [[{ nationalHolidayCount: 17, collectiveLeaveAvailableCount: 8 }]]
       }
-      if (sql.includes('FROM employee_employment_histories h')) {
+      if (sql.includes('FROM operational_employee_employment_histories h')) {
         return [[{ eligibleEmployeeCount: 406, withoutAssignmentCount: 0, ambiguousAssignmentCount: 0 }]]
       }
       if (sql.includes('FROM scan_devices')) {

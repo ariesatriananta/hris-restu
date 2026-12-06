@@ -1294,6 +1294,7 @@ export interface AttendanceClassificationEmployee {
 export interface AttendanceClassificationEmployeeListParams {
   query?: string
   site?: AttendanceSiteCode
+  asOf?: string
   page: number
   pageSize: number
 }

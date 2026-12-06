@@ -1,3 +1,4 @@
+vi.mock('../lib/employee-site-assistance.js', () => ({ assertNoSiteAssistance: vi.fn().mockResolvedValue(undefined) }))
 import type { AddressInfo } from 'node:net'
 import express from 'express'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -89,7 +90,7 @@ describe('Attendance historical employee filters API', () => {
     expect(mocks.query).toHaveBeenCalledTimes(3)
     for (const [sqlValue, params] of mocks.query.mock.calls) {
       const sql = String(sqlValue)
-      expect(sql).toContain('JOIN employee_employment_histories eh')
+      expect(sql).toContain('JOIN operational_employee_employment_histories eh')
       expect(sql).toContain('eh.effective_from<=ar.business_date')
       expect(sql).toContain('et.code IN (?)')
       expect(sql).toContain('ps.uid IN (?)')
@@ -153,7 +154,7 @@ describe('Attendance historical employee filters API', () => {
     expect(mocks.query).toHaveBeenCalledTimes(2)
     for (const [sqlValue, params] of mocks.query.mock.calls) {
       const sql = String(sqlValue)
-      expect(sql).toContain('JOIN employee_employment_histories eh')
+      expect(sql).toContain('JOIN operational_employee_employment_histories eh')
       expect(sql).toContain('eh.effective_from<=ar.business_date')
       expect(sql).toContain('ar.business_date>=?')
       expect(params).toEqual(expect.arrayContaining(['HARIAN', sectionUid, 'JEPARA']))
@@ -170,7 +171,7 @@ describe('Attendance historical employee filters API', () => {
     expect(mocks.query).toHaveBeenCalledTimes(2)
     for (const [sqlValue, params] of mocks.query.mock.calls) {
       const sql = String(sqlValue)
-      expect(sql).toContain('JOIN employee_employment_histories eh')
+      expect(sql).toContain('JOIN operational_employee_employment_histories eh')
       expect(sql).toContain('eh.effective_from<=acr.start_date')
       expect(sql).toContain('eh.effective_to>=acr.start_date')
       expect(sql).toContain('acr.end_date>=?')
@@ -193,7 +194,7 @@ describe('Attendance historical employee filters API', () => {
       if (sql.includes('SELECT id,uid,code,name FROM sites')) {
         return [[{ id: 1, uid: 'site-jepara', code: 'JEPARA', name: 'Jepara' }]]
       }
-      if (sql.includes('JOIN employee_employment_histories h')) {
+      if (sql.includes('JOIN operational_employee_employment_histories h')) {
         return [[{
           businessDate: '2026-08-21',
           employeeId: 10,
@@ -239,7 +240,7 @@ describe('Attendance historical employee filters API', () => {
     expect((await matching.json()) as { total: number }).toMatchObject({ total: 1 })
     const projectionSql = String(
       mocks.query.mock.calls.find(([sql]) =>
-        String(sql).includes('JOIN employee_employment_histories h')
+        String(sql).includes('JOIN operational_employee_employment_histories h')
       )?.[0]
     )
     expect(projectionSql).toContain('h.effective_from<=d.business_date')

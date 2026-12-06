@@ -1,3 +1,4 @@
+import { assertNoSiteAssistance } from '../lib/employee-site-assistance.js'
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
@@ -834,6 +835,7 @@ attendanceRouter.post(
       let invalidatedFinalizationCount = 0
       const createdUids: string[] = []
       for (const employee of employees) {
+        await assertNoSiteAssistance(conn, Number(employee.id), input.effectiveFrom, input.effectiveTo)
         if (!employeeTypes.includes(employee.employeeType)) {
           throw new ApiError(422, 'Jenis karyawan arsip tidak dapat diberi penugasan Shift.')
         }
@@ -1029,6 +1031,7 @@ attendanceRouter.delete(
       const assignment = rows[0]
       if (!assignment) throw new ApiError(404, 'Assignment Shift tidak ditemukan.')
       enforceSite(auth, assignment.site)
+      await assertNoSiteAssistance(conn, Number(assignment.employeeId), String(assignment.effectiveFrom), assignment.effectiveTo)
       const [dependencies] = await conn.query<RowDataPacket[]>(
         `SELECT
            (SELECT COUNT(*) FROM attendance_records record

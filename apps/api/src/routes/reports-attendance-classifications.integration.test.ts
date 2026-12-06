@@ -182,7 +182,7 @@ describe('Laporan Cuti, Sakit & Izin API', () => {
     expect(summarySql).toContain('endDate>=?')
     expect(summarySql).toContain('startDate<=?')
     expect(summarySql).toContain('siteCode IN (?)')
-    expect(summarySql).toContain('LEFT JOIN employee_employment_histories eh ON eh.id=(')
+    expect(summarySql).toContain('LEFT JOIN operational_employee_employment_histories eh ON eh.id=(')
     expect(summarySql).not.toContain('acr.reason')
     expect(summarySql).not.toContain('attachment_file_id')
   })

@@ -5,7 +5,7 @@ export function productionTerminalSummaryAttendanceSql(
   extraJoin = ''
 ) {
   return `FROM attendance_records attendance
-    JOIN employee_employment_histories history
+    JOIN operational_employee_employment_histories history
       ON history.employee_id=attendance.employee_id
      AND history.site_id=attendance.site_id
      ${hasHistoryStatus ? "AND history.status='ACTIVE'" : ''}
@@ -26,7 +26,7 @@ export function productionTerminalSummaryAttendanceSql(
      AND attendance.attendance_status='PRESENT'
      AND employee_section.is_active=1
      AND NOT EXISTS (
-       SELECT 1 FROM employee_employment_histories other_history
+       SELECT 1 FROM operational_employee_employment_histories other_history
         WHERE other_history.employee_id=history.employee_id
           AND other_history.id<>history.id
           ${hasHistoryStatus ? "AND other_history.status='ACTIVE'" : ''}

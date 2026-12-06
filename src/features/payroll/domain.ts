@@ -109,6 +109,7 @@ export interface PayrollPeriodReadinessEmployee {
 }
 
 export interface PayrollPeriodSummary {
+  homeRequiresRecalculation?: boolean
   uid: string
   periodCode: string
   periodName: string
@@ -167,6 +168,7 @@ export interface PayrollPeriodResetResult extends Omit<
   previousStatus: PayrollPeriodStatus
   productionTransactionsUnlocked: number
   periodDeleted: boolean
+  homeRequiresRecalculation?: boolean
 }
 
 export interface PayrollPeriodMeta {

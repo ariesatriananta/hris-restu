@@ -153,6 +153,8 @@ describe('hapus mutasi terakhir', () => {
       .mockResolvedValueOnce([[mutationRow()]])
       .mockResolvedValueOnce([[{ id: 42 }]])
       .mockResolvedValueOnce([[previousRow()]])
+      .mockResolvedValueOnce([[{ id: 10 }]])
+      .mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([
         [
           {
@@ -227,6 +229,8 @@ describe('hapus mutasi terakhir', () => {
       .mockResolvedValueOnce([[mutationRow()]])
       .mockResolvedValueOnce([[{ id: 42 }]])
       .mockResolvedValueOnce([[previousRow()]])
+      .mockResolvedValueOnce([[{ id: 10 }]])
+      .mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[{}]])
       .mockImplementationOnce(async (sql: string, params: Array<string | number | null>) => [
         [db.prepare(sql.replaceAll('<=>', 'IS')).get(...params)],
@@ -251,6 +255,8 @@ describe('hapus mutasi terakhir', () => {
       .mockResolvedValueOnce([[mutationRow()]])
       .mockResolvedValueOnce([[{ id: 42 }]])
       .mockResolvedValueOnce([[previousRow()]])
+      .mockResolvedValueOnce([[{ id: 10 }]])
+      .mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[{}]])
       .mockResolvedValueOnce([[{ ambiguousShifts: 0, ambiguousJobs: 0, cancelledFutureJobs: 1 }]])
     const response = await removeMutation()
@@ -264,6 +270,8 @@ describe('hapus mutasi terakhir', () => {
       .mockResolvedValueOnce([[mutationRow()]])
       .mockResolvedValueOnce([[{ id: 42 }]])
       .mockResolvedValueOnce([[previousRow()]])
+      .mockResolvedValueOnce([[{ id: 10 }]])
+      .mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([
         [
           {

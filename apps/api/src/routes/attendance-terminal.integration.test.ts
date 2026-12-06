@@ -215,7 +215,7 @@ describe('Attendance terminal API integration', () => {
         }]]
       }
       if (sql.includes('ar.clock_in_at IS NOT NULL')) return [[]]
-      if (sql.includes('FROM employee_shift_assignments esa')) {
+      if (sql.includes('FROM operational_employee_shift_assignments esa')) {
         return [[{
           effectiveFrom: '2026-08-01',
           effectiveTo: null,
@@ -293,5 +293,63 @@ describe('Attendance terminal API integration', () => {
         String(sql).includes('INSERT INTO attendance_records')
       )
     ).toBe(true)
+  })
+})
+
+
+describe('Attendance temporary site routing', () => {
+  it.each([
+    ['2026-12-03', 'SEMARANG', true],
+    ['2026-12-03', 'JEPARA', false],
+    ['2026-12-05', 'JEPARA', true],
+    ['2026-12-05', 'SEMARANG', false],
+    ['2026-12-07', 'SEMARANG', true],
+    ['2026-12-07', 'JEPARA', false],
+  ])('scan %s at %s respects effective assignment (accepted=%s)', async (date, deviceSite, accepted) => {
+    const conn = connection()
+    const effectiveSite = date >= '2026-12-04' && date <= '2026-12-06' ? 'JEPARA' : 'SEMARANG'
+    const deviceSiteId = deviceSite === 'JEPARA' ? 1 : 2
+    conn.query.mockImplementation(async (sqlValue: unknown, values?: unknown[]) => {
+      const sql = String(sqlValue)
+      if (sql.includes('scanTimestamp')) return [[{
+        scanTimestamp: `${date} 15:05:00`, scannedAt: `${date}T15:05:00+07:00`,
+        currentDate: date, previousDate: new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10), currentTime: '15:05:00',
+      }]]
+      if (sql.includes('FROM scan_devices d')) return [[{ id: 10, uid: 'device', isActive: 1, siteId: deviceSiteId, site: deviceSite }]]
+      if (sql.includes('FROM attendance_scan_events ase')) return [[]]
+      if (sql.includes('FROM employees e')) return [[{
+        id: 20, uid: 'employee-20', employeeNumber: scanBody.barcode, fullName: 'Karyawan Demo',
+        employeeStatus: 'ACTIVE', employeeType: 'BORONGAN', allowsAttendance: 1,
+        siteId: 2, site: 'SEMARANG', // Master home site deliberately stays unchanged.
+      }]]
+      if (sql.includes('ar.clock_in_at IS NOT NULL')) return [[]]
+      if (sql.includes('FROM operational_employee_shift_assignments esa')) {
+        expect(values?.[3]).toBe(deviceSiteId)
+        return [effectiveSite === deviceSite ? [{
+          effectiveFrom: date, effectiveTo: date, workDays: '[1,2,3,4,5,6,7]',
+          shiftId: deviceSiteId * 10, startTime: '06:00:00', endTime: '15:00:00',
+          crossesMidnight: 0, lateToleranceMinutes: 15, earlyLeaveToleranceMinutes: 15,
+        }] : []]
+      }
+      if (sql.includes('FROM attendance_records\n')) return [[]]
+      if (sql.includes('earlyMinutes')) return [[{ earlyMinutes: 0 }]]
+      if (sql.includes('FROM attendance_records ar')) return [[{
+        uid: 'attendance-88', businessDate: date, clockInAt: null, clockOutAt: `${date}T15:05:00+07:00`,
+        attendanceStatus: 'PRESENT', asOf: `${date} 15:05:00`, scheduledEndAt: `${date} 15:00:00`,
+        employeeUid: 'employee-20', employeeNumber: scanBody.barcode, fullName: 'Karyawan Demo',
+      }]]
+      throw new Error(`Unexpected attendance assistance query: ${sql.slice(0, 70)}`)
+    })
+    conn.execute.mockImplementation(async (sqlValue: unknown) => String(sqlValue).includes('INSERT INTO attendance_records')
+      ? [{ insertId: 88, affectedRows: 1 }] : [{ affectedRows: 1 }])
+    mocks.getConnection.mockResolvedValue(conn)
+    mocks.resolveCalendar.mockResolvedValue({ dayType: 'WORKDAY', reasonType: 'SHIFT_WEEKDAY', eventId: null, siteRuleId: null })
+    const response = await postScan(auth({ siteAccess: [deviceSite] }))
+    expect(response.status).toBe(accepted ? 200 : 422)
+    expect(await response.json()).toMatchObject({ result: accepted ? 'SUCCESS' : 'REJECTED' })
+    const writes = conn.execute.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO attendance_records'))
+    expect(writes).toHaveLength(accepted ? 1 : 0)
+    if (accepted) expect(writes[0][1][2]).toBe(deviceSiteId)
+    expect(conn.query.mock.calls.some(([sql]) => String(sql).includes('FROM employees e') && String(sql).includes('FOR UPDATE'))).toBe(true)
   })
 })

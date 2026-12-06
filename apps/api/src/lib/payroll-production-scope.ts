@@ -4,7 +4,7 @@ export function pieceRateProductionScope(
   preserveInvalid = false
 ) {
   return `${preserveInvalid ? 'NOT ' : ''}EXISTS (
-    SELECT 1 FROM employee_employment_histories production_payroll_history
+    SELECT 1 FROM operational_employee_employment_histories production_payroll_history
     JOIN employee_types production_payroll_type
       ON production_payroll_type.id=production_payroll_history.employee_type_id
      AND ${preserveInvalid ? "production_payroll_type.code='TRAINING'" : "production_payroll_type.code='BORONGAN' AND production_payroll_type.payroll_basis='PIECE_RATE'"}

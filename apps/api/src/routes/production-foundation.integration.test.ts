@@ -1,3 +1,4 @@
+vi.mock('../lib/employee-site-assistance.js', () => ({ assertNoSiteAssistance: vi.fn().mockResolvedValue(undefined) }))
 import express from 'express'
 import type { AddressInfo } from 'node:net'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

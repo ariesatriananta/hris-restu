@@ -1,3 +1,5 @@
+import { employeeSiteAssistancesRouter } from './employee-site-assistances.js'
+import { assertNoSiteAssistance } from '../lib/employee-site-assistance.js'
 import { importedPocokan, pocokanFilter, pocokanFields, resolvePocokan } from '../lib/employee-pocokan.js'
 import { batchContractStatusChange, batchContractStatusChangeInput, scheduleContractStatusChangeOnConnection } from '../lib/batch-contract-status-change.js'
 import { employeeLegacyCopyRouter } from './employee-legacy-copy.js'
@@ -327,6 +329,7 @@ async function applyEffectiveMutationHistory(
     actorUserId: number
   }
 ) {
+  await assertNoSiteAssistance(conn, input.employeeId, input.effectiveFrom)
   const timeline = await resolveMutationTimeline(
     async (sql, values) => {
       const [rows] = await conn.query<RowDataPacket[]>(sql, values)
@@ -639,6 +642,18 @@ const registrationCorrectionEligibilitySql = `(
 const employeeSelect = `SELECT e.uid,e.employee_number employeeNumber,e.barcode,e.full_name fullName,e.nickname,e.is_pocokan isPocokan,e.origin_factory originFactory,et.code employeeType,es.code employeeStatus,s.code site,d.name department,p.name position,w.name workGroup,pms.uid productionModuleSectionUid,pm.uid productionModuleUid,pm.code productionModuleCode,pm.name productionModule,ps.uid productionSectionUid,ps.code productionSectionCode,ps.name productionSection,DATE_FORMAT(e.join_date,'%Y-%m-%d') joinDate,DATE_FORMAT(e.join_date_training,'%Y-%m-%d') joinDateTraining,DATE_FORMAT(e.join_date_borong,'%Y-%m-%d') joinDateBorong,DATE_FORMAT(e.permanent_date,'%Y-%m-%d') permanentDate,DATE_FORMAT(e.resign_date,'%Y-%m-%d') resignDate,e.resign_reason resignReason,e.gender,e.birth_place birthPlace,DATE_FORMAT(e.birth_date,'%Y-%m-%d') birthDate,e.marital_status maritalStatus,e.religion,e.education_level educationLevel,e.address,e.rtrw,e.kelurahan,e.kecamatan,e.city,e.province,e.postal_code postalCode,e.phone,e.email,e.emergency_contact_name emergencyContactName,e.emergency_contact_phone emergencyContactPhone,e.emergency_contact_relation emergencyContactRelation,e.national_id_number nationalIdNumber,e.family_card_number familyCardNumber,e.tax_number taxNumber,e.bank_name bankName,e.bank_account_number bankAccountNumber,e.bank_account_name bankAccountName,e.bpjs_health_number bpjsHealthNumber,e.bpjs_employment_number bpjsEmploymentNumber,e.notes,${registrationCorrectionEligibilitySql} canCorrectRegistration,f.uid photoUid,f.original_name photoName,f.mime_type photoMimeType,f.size_bytes photoSizeBytes,f.extension photoExtension,f.storage_path photoPath FROM employees e JOIN employee_types et ON et.id=e.employee_type_id JOIN employee_statuses es ON es.id=e.employee_status_id JOIN sites s ON s.id=e.current_site_id LEFT JOIN departments d ON d.id=e.current_department_id LEFT JOIN positions p ON p.id=e.current_position_id LEFT JOIN work_groups w ON w.id=e.current_work_group_id LEFT JOIN production_module_sections pms ON pms.id=e.current_production_module_section_id LEFT JOIN production_modules pm ON pm.id=pms.production_module_id LEFT JOIN production_sections ps ON ps.id=pms.production_section_id LEFT JOIN files f ON f.id=e.photo_file_id`
 const empty = (value?: string) => value?.trim() || null
 function enforceSite(auth: AuthContext, site: string) { if (!auth.roles.includes('SUPER_ADMIN') && !auth.siteAccess.includes(site)) throw new ApiError(403, 'Akses site ditolak.') }
+async function currentSiteAssistances(employeeUids: string[]) {
+  const byUid = new Map<string, RowDataPacket>()
+  if (!employeeUids.length) return byUid
+  const today = businessDate()
+  const [rows] = await pool.query<RowDataPacket[]>(`SELECT e.uid employeeUid,a.uid,s.code hostSite,
+    DATE_FORMAT(a.effective_from,'%Y-%m-%d') effectiveFrom,DATE_FORMAT(a.effective_to,'%Y-%m-%d') effectiveTo
+    FROM employee_site_assistances a JOIN employees e ON e.id=a.employee_id JOIN sites s ON s.id=a.host_site_id
+    WHERE a.status='ACTIVE' AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)
+      AND e.uid IN (${employeeUids.map(() => '?').join(',')})`, [today, today, ...employeeUids])
+  for (const { employeeUid, ...assistance } of rows) byUid.set(String(employeeUid), assistance as RowDataPacket)
+  return byUid
+}
 function mapEmployee(row: RowDataPacket) {
   const { photoUid, photoName, photoMimeType, photoSizeBytes, photoExtension, photoPath, ...employee } = row
   return { ...employee, isPocokan: Boolean(employee.isPocokan), originFactory: employee.isPocokan ? employee.originFactory ?? null : null, notes: employeeNotesForDisplay(employee.notes), canCorrectRegistration: Boolean(employee.canCorrectRegistration), photo: photoUid ? { uid: photoUid, originalName: photoName, mimeType: photoMimeType, sizeBytes: Number(photoSizeBytes), extension: photoExtension, url: fileUrl(photoPath) } : undefined }
@@ -1105,6 +1120,7 @@ const employeeDeletionAdministrativeMetrics = [
 }>
 
 const employeeDeletionOperationalMetrics = [
+  { key: 'siteAssistances', label: 'riwayat perbantuan site', sql: '(SELECT COUNT(*) FROM employee_site_assistances WHERE employee_id=?)', params: 1 },
   { key: 'rehireLinks', label: 'keterkaitan periode masuk kembali', sql: '((SELECT COUNT(*) FROM employees WHERE previous_employee_id=?) + (SELECT COUNT(*) FROM employees WHERE id=? AND previous_employee_id IS NOT NULL))', params: 2 },
   { key: 'attendanceRecords', label: 'record Attendance', sql: '(SELECT COUNT(*) FROM attendance_records WHERE employee_id=?)', params: 1 },
   { key: 'attendanceScans', label: 'scan Attendance', sql: '(SELECT COUNT(DISTINCT scan.id) FROM attendance_scan_events scan LEFT JOIN attendance_records attendance ON attendance.id=scan.attendance_record_id WHERE scan.employee_id=? OR attendance.employee_id=?)', params: 2 },
@@ -1201,6 +1217,8 @@ async function deleteEmployeeAdministrativeData(
   employeeId: number,
   actorUserId: number
 ) {
+  const [assistanceHistory] = await conn.query<RowDataPacket[]>('SELECT id FROM employee_site_assistances WHERE employee_id=? LIMIT 1', [employeeId])
+  if (assistanceHistory.length) throw new ApiError(409, 'Karyawan memiliki riwayat perbantuan site dan tidak dapat dihapus permanen.')
   const execute = async (
     sql: string,
     params: Array<string | number | null> = [employeeId]
@@ -1434,6 +1452,7 @@ const scheduledMutationSelect = `SELECT sm.uid,sm.status,sm.change_type changeTy
 export const employeesRouter = Router()
 employeesRouter.use(authenticate)
 employeesRouter.use(employeeExportRouter)
+employeesRouter.use(employeeSiteAssistancesRouter)
 employeesRouter.use(employeeLegacyCopyRouter)
 employeesRouter.use(employeeIdCardsRouter)
 employeesRouter.use(employeeSummaryRouter)
@@ -1487,7 +1506,8 @@ employeesRouter.get('/', requirePermission('employees.view'), async (req, res, n
       )
       for (const { employeeUid, ...contract } of contracts) contractsByEmployee.set(employeeUid, contract as RowDataPacket)
     }
-    res.json({ items: rows.map((row) => ({ ...mapEmployee(row), contractSummary: contractsByEmployee.get(row.uid) })), total: Number(count[0].total), page, pageSize })
+    const assistancesByEmployee = await currentSiteAssistances(rows.map(row => String(row.uid)))
+    res.json({ items: rows.map((row) => ({ ...mapEmployee(row), assistance: assistancesByEmployee.get(String(row.uid)) ?? null, contractSummary: contractsByEmployee.get(row.uid) })), total: Number(count[0].total), page, pageSize })
   } catch (error) { next(error) }
 })
 
@@ -3145,7 +3165,8 @@ employeesRouter.get(
       const auth = res.locals.auth as AuthContext
       const visible = (site: unknown) => auth.roles.includes('SUPER_ADMIN') || auth.siteAccess.includes(String(site))
       const link = links[0]
-      res.json({ ...mapEmployee(rows[0]),
+      const assistance = (await currentSiteAssistances([String(rows[0].uid)])).get(String(rows[0].uid)) ?? null
+      res.json({ ...mapEmployee(rows[0]), assistance,
         previousEmployeeUid: link && visible(link.previousSite) ? link.previousEmployeeUid ?? null : null,
         previousEmployeeNumber: link && visible(link.previousSite) ? link.previousEmployeeNumber ?? null : null,
         nextEmployeeUid: link && visible(link.nextSite) ? link.nextEmployeeUid ?? null : null,
@@ -3277,6 +3298,7 @@ employeesRouter.post('/:uid/registration-correction', requirePermission('employe
     const conn = await pool.getConnection()
     try {
       await conn.beginTransaction()
+      await assertNoSiteAssistance(conn, Number(employee.id), '1000-01-01')
       await assertRegistrationCorrectionAllowed(conn, employee.id)
       const joinIssue = employeeJoinDateIssue({ ...target, joinDateTraining: employee.joinDateTraining, joinDateBorong: employee.joinDateBorong })
       if (joinIssue) throw new ApiError(422, joinIssue.message)
@@ -3457,6 +3479,7 @@ employeesRouter.delete(
         throw new ApiError(409, 'Kondisi penempatan sebelum mutasi tidak ditemukan.')
       }
       enforceSite(auth, String(previous.siteCode))
+      await assertNoSiteAssistance(conn, Number(history.employee_id), String(history.effectiveFrom))
       const expectedPreviousEnd = addDays(String(history.effectiveFrom), -1)
       if (String(previous.effectiveTo ?? '') !== expectedPreviousEnd) {
         throw new ApiError(409, 'Rentang histori sebelum mutasi sudah berubah dan tidak aman dipulihkan.')
@@ -3693,7 +3716,7 @@ employeesRouter.post('/:uid/mutations', requirePermission('employees.manage'), a
   try {
     const input = mutationInput.parse(req.body); const today = businessDate(); if (input.effectiveFrom < today) throw new ApiError(422, 'Tanggal efektif mutasi tidak boleh lampau.'); if (input.effectiveFrom > today) throw new ApiError(422, 'Gunakan jadwalkan mutasi untuk tanggal masa depan.'); const auth = res.locals.auth as AuthContext; const employee = await employeeAccess(routeParam(req.params.uid), auth); validateMutationChange(input, employee); enforceSite(auth, input.site); const refs = await references(input, employee.employeeStatus); const uid = randomUUID(); const conn = await pool.getConnection()
     try {
-      await conn.beginTransaction(); const [openSchedules] = await conn.query<RowDataPacket[]>("SELECT id FROM scheduled_employee_mutations WHERE employee_id=? AND status IN ('SCHEDULED','FAILED') FOR UPDATE", [employee.id]); if (openSchedules[0]) throw new ApiError(409, 'Karyawan masih memiliki mutasi terjadwal yang belum diselesaikan.'); const [openStatusChanges] = await conn.query<RowDataPacket[]>("SELECT id FROM scheduled_employee_status_changes WHERE employee_id=? AND status IN ('SCHEDULED','FAILED') FOR UPDATE", [employee.id]); if (openStatusChanges[0]) throw new ApiError(409, 'Karyawan masih memiliki status kerja terjadwal yang belum diselesaikan.'); if (input.employeeType !== employee.employeeType) await assertTypeChangeHasNoOpenContract(conn, employee.id); const [active] = await conn.query<RowDataPacket[]>("SELECT id,employee_status_id statusId,DATE_FORMAT(effective_from, '%Y-%m-%d') effectiveFrom FROM employee_employment_histories WHERE employee_id=? AND effective_to IS NULL FOR UPDATE", [employee.id])
+      await conn.beginTransaction(); await assertNoSiteAssistance(conn, Number(employee.id), input.effectiveFrom); const [openSchedules] = await conn.query<RowDataPacket[]>("SELECT id FROM scheduled_employee_mutations WHERE employee_id=? AND status IN ('SCHEDULED','FAILED') FOR UPDATE", [employee.id]); if (openSchedules[0]) throw new ApiError(409, 'Karyawan masih memiliki mutasi terjadwal yang belum diselesaikan.'); const [openStatusChanges] = await conn.query<RowDataPacket[]>("SELECT id FROM scheduled_employee_status_changes WHERE employee_id=? AND status IN ('SCHEDULED','FAILED') FOR UPDATE", [employee.id]); if (openStatusChanges[0]) throw new ApiError(409, 'Karyawan masih memiliki status kerja terjadwal yang belum diselesaikan.'); if (input.employeeType !== employee.employeeType) await assertTypeChangeHasNoOpenContract(conn, employee.id); const [active] = await conn.query<RowDataPacket[]>("SELECT id,employee_status_id statusId,DATE_FORMAT(effective_from, '%Y-%m-%d') effectiveFrom FROM employee_employment_histories WHERE employee_id=? AND effective_to IS NULL FOR UPDATE", [employee.id])
       if (!active[0]) throw new ApiError(409, 'Histori penempatan aktif karyawan tidak ditemukan.')
       if (active[0] && input.effectiveFrom <= active[0].effectiveFrom) throw new ApiError(422, 'Tanggal efektif harus setelah histori aktif.')
       if (active[0]) await conn.execute('UPDATE employee_employment_histories SET effective_to=DATE_SUB(?,INTERVAL 1 DAY),updated_by=? WHERE id=?', [input.effectiveFrom,auth.id,active[0].id])
@@ -3989,6 +4012,7 @@ employeesRouter.post(
       const conn = await pool.getConnection()
       try {
         await conn.beginTransaction()
+        await assertNoSiteAssistance(conn, Number(employee.id), input.effectiveFrom)
         const [open] = await conn.query<RowDataPacket[]>(
           "SELECT id FROM scheduled_employee_mutations WHERE employee_id=? AND status IN ('SCHEDULED','FAILED') FOR UPDATE",
           [employee.id]

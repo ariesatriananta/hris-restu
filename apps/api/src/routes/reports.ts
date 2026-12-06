@@ -1099,7 +1099,7 @@ const attendanceClassificationDatasetSql = `SELECT
   CASE WHEN acr.cancelled_at IS NULL THEN NULL
        ELSE CONCAT(DATE_FORMAT(acr.cancelled_at,'%Y-%m-%dT%H:%i:%s.000'),'Z') END cancelledAt,
   canceller.full_name cancelledByName,
-  (SELECT COUNT(*) FROM employee_employment_histories history_count
+  (SELECT COUNT(*) FROM operational_employee_employment_histories history_count
     WHERE history_count.employee_id=acr.employee_id
       AND history_count.effective_from<=acr.start_date
       AND (history_count.effective_to IS NULL OR history_count.effective_to>=acr.start_date)
@@ -1112,9 +1112,9 @@ const attendanceClassificationDatasetSql = `SELECT
  FROM attendance_classification_requests acr
  JOIN employees e ON e.id=acr.employee_id
  JOIN sites s ON s.id=acr.site_id
- LEFT JOIN employee_employment_histories eh ON eh.id=(
+ LEFT JOIN operational_employee_employment_histories eh ON eh.id=(
    SELECT selected_history.id
-     FROM employee_employment_histories selected_history
+     FROM operational_employee_employment_histories selected_history
     WHERE selected_history.employee_id=acr.employee_id
       AND selected_history.effective_from<=acr.start_date
       AND (selected_history.effective_to IS NULL OR selected_history.effective_to>=acr.start_date)
@@ -1238,7 +1238,7 @@ const attendanceCorrectionDatasetSql = `SELECT
   CASE WHEN ac.applied_at IS NULL THEN NULL
        ELSE CONCAT(DATE_FORMAT(ac.applied_at,'%Y-%m-%dT%H:%i:%s.%f'),'Z') END appliedAt,
   (eh.site_id=ar.site_id) historySiteMatches,
-  (SELECT COUNT(*) FROM employee_employment_histories history_count
+  (SELECT COUNT(*) FROM operational_employee_employment_histories history_count
     WHERE history_count.employee_id=ar.employee_id
       AND history_count.effective_from<=ar.business_date
       AND (history_count.effective_to IS NULL OR history_count.effective_to>=ar.business_date)
@@ -1247,9 +1247,9 @@ const attendanceCorrectionDatasetSql = `SELECT
  JOIN attendance_records ar ON ar.id=ac.attendance_record_id
  JOIN employees e ON e.id=ar.employee_id
  JOIN sites s ON s.id=ar.site_id
- LEFT JOIN employee_employment_histories eh ON eh.id=(
+ LEFT JOIN operational_employee_employment_histories eh ON eh.id=(
    SELECT selected_history.id
-     FROM employee_employment_histories selected_history
+     FROM operational_employee_employment_histories selected_history
     WHERE selected_history.employee_id=ar.employee_id
       AND selected_history.effective_from<=ar.business_date
       AND (selected_history.effective_to IS NULL OR selected_history.effective_to>=ar.business_date)
@@ -2712,21 +2712,21 @@ FROM (
     DATE_FORMAT(esa.effective_to,'%Y-%m-%d') effectiveTo,
     COALESCE(esa.work_days_json,JSON_ARRAY()) workDaysJson,
     JSON_LENGTH(COALESCE(esa.work_days_json,JSON_ARRAY())) workDayCount,
-    (SELECT COUNT(*) FROM employee_employment_histories history_count
+    (SELECT COUNT(*) FROM operational_employee_employment_histories history_count
       WHERE history_count.employee_id=e.id
         AND history_count.effective_from<=ref.referenceDate
         AND (history_count.effective_to IS NULL OR history_count.effective_to>=ref.referenceDate)
     ) effectiveHistoryCount,
-    (SELECT COUNT(*) FROM employee_shift_assignments active_assignment
+    (SELECT COUNT(*) FROM operational_employee_shift_assignments active_assignment
       WHERE active_assignment.employee_id=e.id
         AND active_assignment.effective_from<=ref.referenceDate
         AND (active_assignment.effective_to IS NULL OR active_assignment.effective_to>=ref.referenceDate)
     ) activeAssignmentCount
   FROM employees e
   CROSS JOIN (SELECT ? referenceDate) ref
-  JOIN employee_employment_histories eh ON eh.id=(
+  JOIN operational_employee_employment_histories eh ON eh.id=(
     SELECT selected_history.id
-      FROM employee_employment_histories selected_history
+      FROM operational_employee_employment_histories selected_history
      WHERE selected_history.employee_id=e.id
        AND selected_history.effective_from<=ref.referenceDate
        AND (selected_history.effective_to IS NULL OR selected_history.effective_to>=ref.referenceDate)
@@ -2740,20 +2740,20 @@ FROM (
   LEFT JOIN production_module_sections pms ON pms.id=eh.production_module_section_id
   LEFT JOIN production_modules pm ON pm.id=pms.production_module_id
   LEFT JOIN production_sections ps ON ps.id=pms.production_section_id
-  LEFT JOIN employee_shift_assignments esa ON esa.id=COALESCE(
+  LEFT JOIN operational_employee_shift_assignments esa ON esa.id=COALESCE(
     (SELECT MIN(active_assignment.id)
-       FROM employee_shift_assignments active_assignment
+       FROM operational_employee_shift_assignments active_assignment
       WHERE active_assignment.employee_id=e.id
         AND active_assignment.effective_from<=ref.referenceDate
         AND (active_assignment.effective_to IS NULL OR active_assignment.effective_to>=ref.referenceDate)),
     (SELECT previous_assignment.id
-       FROM employee_shift_assignments previous_assignment
+       FROM operational_employee_shift_assignments previous_assignment
       WHERE previous_assignment.employee_id=e.id
         AND previous_assignment.effective_from<=ref.referenceDate
       ORDER BY previous_assignment.effective_from DESC,previous_assignment.id DESC
       LIMIT 1),
     (SELECT future_assignment.id
-       FROM employee_shift_assignments future_assignment
+       FROM operational_employee_shift_assignments future_assignment
       WHERE future_assignment.employee_id=e.id
         AND future_assignment.effective_from>ref.referenceDate
       ORDER BY future_assignment.effective_from ASC,future_assignment.id ASC

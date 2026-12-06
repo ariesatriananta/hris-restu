@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { releaseBpjsTransfersForMutablePeriod } from '../lib/payroll-bpjs-assistance.js'
 import { Router } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
 import type { Pool, PoolConnection } from 'mysql2/promise'
@@ -917,6 +918,8 @@ payrollPeriodsRouter.post(
           409,
           'Hanya periode Payroll berstatus DRAFT yang dapat dibatalkan.'
         )
+      const restoredHomePeriodIds = await releaseBpjsTransfersForMutablePeriod(conn, Number(current.id), auth.id,
+        auth.roles.includes('SUPER_ADMIN') ? undefined : auth.siteAccess)
       await conn.execute(
         `UPDATE payroll_periods
           SET status='CANCELLED',cancelled_at=NOW(3),cancelled_by=?,cancellation_reason=?,updated_by=?
@@ -936,14 +939,14 @@ payrollPeriodsRouter.post(
           description: `Membatalkan periode Payroll ${current.periodCode}.`,
           reason: input.reason,
           beforeData: { status: current.status },
-          afterData: { status: 'CANCELLED', cancellationReason: input.reason },
+          afterData: { status: 'CANCELLED', cancellationReason: input.reason, restoredHomePeriodIds },
         },
         conn
       )
       const row = await loadPeriod(auth, current.uid, false, conn)
       const responseData = rowDto(row, await readinessFor(row, conn))
       await conn.commit()
-      res.json({ data: responseData })
+      res.json({ data: { ...responseData, homeRequiresRecalculation: restoredHomePeriodIds.length > 0 } })
     } catch (error) {
       await conn.rollback()
       next(error)
@@ -1079,6 +1082,7 @@ payrollPeriodsRouter.post(
         `DELETE FROM payroll_period_policy_snapshots WHERE payroll_period_id=?`,
         [current.id]
       )
+      const restoredHomePeriodIds = await releaseBpjsTransfersForMutablePeriod(conn, Number(current.id), auth.id)
       await conn.execute(
         `DELETE FROM payroll_bpjs_monthly_settlements WHERE payroll_period_id=?`,
         [current.id]
@@ -1161,6 +1165,7 @@ payrollPeriodsRouter.post(
           },
           afterData: {
             periodDeleted: true,
+            restoredHomePeriodIds,
             productionTransactionsUnlocked: unlocked.affectedRows,
           },
         },
@@ -1176,6 +1181,7 @@ payrollPeriodsRouter.post(
           ...preview,
           productionTransactionsUnlocked: unlocked.affectedRows,
           periodDeleted: true,
+          homeRequiresRecalculation: restoredHomePeriodIds.length > 0,
         },
       })
     } catch (error) {

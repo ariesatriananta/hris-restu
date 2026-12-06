@@ -385,7 +385,7 @@ describe('Production recaps API', () => {
 
     const placementSql = mocks.query.mock.calls
       .map(([sql]) => String(sql))
-      .find((sql) => sql.includes('FROM employee_employment_histories eh'))
+      .find((sql) => sql.includes('FROM operational_employee_employment_histories eh'))
     expect(placementSql).toContain('wg.id=eh.work_group_id')
     expect(placementSql).not.toContain('wg.id=pt.work_group_id')
   })

@@ -606,7 +606,7 @@ describe('Production transactions API', () => {
           barcode: 'J2608-001',
         }]]
       }
-      if (statement.includes('FROM employee_employment_histories eh')) {
+      if (statement.includes('FROM operational_employee_employment_histories eh')) {
         return [[{
           id: 31,
           siteId: 1,
@@ -930,7 +930,7 @@ describe('Production transactions API', () => {
           barcode: 'J2608-001',
         }]]
       }
-      if (statement.includes('FROM employee_employment_histories eh')) {
+      if (statement.includes('FROM operational_employee_employment_histories eh')) {
         return [[{
           id: 31,
           siteId: 1,
@@ -1372,7 +1372,7 @@ describe('Production transactions API', () => {
     if (variant==='training') {
       const periodCall=mocks.query.mock.calls.find(call=>String(call[0]).includes('FROM payroll_periods pp'))
       expect(String(periodCall?.[0])).toContain("pp.employee_type_code='TRAINING'")
-      expect(periodCall?.[1]).toEqual([1,11,'2026-08-21','2026-08-21','2026-08-21','2026-08-21'])
+      expect(periodCall?.[1]).toEqual(['2026-08-21','2026-08-21',11,'2026-08-21','2026-08-21',1,11,'2026-08-21','2026-08-21','2026-08-21','2026-08-21'])
     }
     if (variant==='invalid-brand' || variant==='invalid-defect' || variant==='qc-write-failure') {
       expect(response.status).toBe(variant==='qc-write-failure' ? 500 : 422)
@@ -2260,6 +2260,39 @@ describe('Production transactions API', () => {
     expect(body).toMatchObject({canApply:true,impact:{quantity:'-3.0000'},source:{quantity:'3.0000'}})
     expect(body.impact).not.toHaveProperty('grossAmount')
     expect(body.source).not.toHaveProperty('rateSnapshot')
+  })
+
+  it.each(['BORONGAN', 'TRAINING'])('temporary site lookup routes %s to host tariff only during assignment', async employeeType => {
+    for (const date of ['2026-12-03', '2026-12-05', '2026-12-07']) {
+      const effectiveSite = date === '2026-12-05' ? 'JEPARA' : 'SEMARANG'
+      const effectiveSiteId = effectiveSite === 'JEPARA' ? 1 : 2
+      for (const selectedSite of ['SEMARANG', 'JEPARA']) {
+        mocks.query.mockReset()
+        mocks.query
+          .mockResolvedValueOnce([[{ ...deviceRow(), site: selectedSite, siteId: selectedSite === 'JEPARA' ? 1 : 2 }]])
+          .mockResolvedValueOnce([[{ businessDate: date, transactionTimestamp: `${date} 09:00:00`, serverTime: `${date}T09:00:00+07:00` }]])
+          .mockResolvedValueOnce([[{ id: 11, uid: employeeUid, employeeNumber: 'HOME-SMG-001', fullName: 'Pekerja Uji' }]])
+          .mockResolvedValueOnce([[{ id: 12, siteId: effectiveSiteId, allowsProduction: 1, employeeType,
+            payrollBasis: employeeType === 'TRAINING' ? 'TIME_BASED' : 'PIECE_RATE', site: effectiveSite }]])
+          .mockResolvedValueOnce([[{ id: 13, uid: 'attendance', attendanceStatus: 'PRESENT', clockInAt: `${date}T06:00:00+07:00` }]])
+          .mockResolvedValueOnce([[{ id: 14 }]])
+          .mockResolvedValueOnce([[{ assignmentId: 14, isPrimary: 1, jobId: 15, jobUid, jobCode: 'BORONGAN-PACKING', jobName: 'Packing', rateId: 16,
+            rateUid: 'rate', rateAmount: effectiveSiteId === 1 ? '1200.0000' : '1000.0000', currency: 'IDR',
+            unitId: 17, unitUid: 'unit', unitCode: 'PCS', unitName: 'Pcs', decimalPrecision: 0 }]])
+          .mockResolvedValueOnce([[{ uid: employeeUid, code: 'BR-A', name: 'Brand A', sortOrder: 0 }]])
+          .mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]])
+        const response = await request('/terminal/lookup', { method: 'POST', body: { barcode: 'HOME-SMG-001' }, auth: auth({ sites: [selectedSite] }) })
+        expect(response.status).toBe(selectedSite === effectiveSite ? 200 : 422)
+        const historyCall = mocks.query.mock.calls.find(([sql]) => String(sql).includes('FROM operational_employee_employment_histories eh'))
+        expect(historyCall?.[1].slice(-3)).toEqual([11, date, date])
+        if (response.status === 200) {
+          expect(await response.json()).toMatchObject({ employee: { uid: employeeUid, employeeNumber: 'HOME-SMG-001', site: effectiveSite, employeeType },
+            jobs: [{ rate: { amount: effectiveSiteId === 1 ? '1200.0000' : '1000.0000' } }] })
+          const jobsCall = mocks.query.mock.calls.find(([sql]) => String(sql).includes('FROM operational_employee_job_assignments a'))
+          expect(jobsCall?.[1].slice(-6)).toEqual([date, date, 11, effectiveSiteId, date, date])
+        } else expect(await response.json()).toMatchObject({ message: 'Site karyawan tidak sesuai dengan site perangkat.' })
+      }
+    }
   })
 
 })

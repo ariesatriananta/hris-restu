@@ -1,3 +1,4 @@
+import { assertNoSiteAssistance } from './employee-site-assistance.js'
 import { randomUUID } from 'node:crypto'
 import type { RowDataPacket } from 'mysql2'
 import type { PoolConnection } from 'mysql2/promise'
@@ -106,6 +107,7 @@ export async function applyScheduledMutationOnConnection(conn: PoolConnection, u
     const actorUserId=auth?.id??null
     const today = businessDate()
     if (schedule.effectiveFrom > today) { return { status: 'SKIPPED', uid } }
+    await assertNoSiteAssistance(conn, Number(schedule.employee_id), String(schedule.effectiveFrom))
 
     if (!trainingTransition && schedule.current_employee_type === 'TRAINING' && schedule.target_employee_type === 'BORONGAN') {
       const [linked] = await conn.query<RowDataPacket[]>(

@@ -119,7 +119,7 @@ function connection(
     if (sql.includes('FROM payroll_attendance_summaries')) return [[]]
     if (sql.includes('FROM attendance_classification_details acd')) return [[]]
     if (sql.includes('FROM attendance_records ar')) return [[]]
-    if (sql.includes('FROM employee_shift_assignments')) {
+    if (sql.includes('FROM operational_employee_shift_assignments')) {
       return [
         [
           {

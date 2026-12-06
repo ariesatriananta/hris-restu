@@ -1,3 +1,4 @@
+import { assertNoSiteAssistance } from './employee-site-assistance.js'
 import type { RowDataPacket } from 'mysql2'
 import type { PoolConnection } from 'mysql2/promise'
 import { randomUUID } from 'node:crypto'
@@ -95,6 +96,7 @@ export async function employeeStatus(
   )
   const employee = employees[0]
   if (!employee) throw new ApiError(404, 'Karyawan tidak ditemukan.')
+  if (source === 'MANUAL' && employee.currentStatus !== next) await assertNoSiteAssistance(conn, employeeId, effectiveDate)
   if (
     next === 'ACTIVE' &&
     ['RESIGNED', 'LEAVE'].includes(employee.currentStatus)

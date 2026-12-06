@@ -66,16 +66,16 @@ export async function getAttendanceFinalizationRequirement(input: {
     `SELECT e.id employeeId,es.allows_attendance allowsAttendance,
             esa.id assignmentId,esa.work_days_json workDays,
             sh.site_id shiftSiteId,sh.is_active shiftActive,
-            (SELECT COUNT(*) FROM employee_employment_histories allh
+            (SELECT COUNT(*) FROM operational_employee_employment_histories allh
               WHERE allh.employee_id=e.id AND allh.effective_from<=?
                 AND (allh.effective_to IS NULL OR allh.effective_to>=?)) employmentCount,
-            (SELECT COUNT(*) FROM employee_shift_assignments alla
+            (SELECT COUNT(*) FROM operational_employee_shift_assignments alla
               WHERE alla.employee_id=e.id AND alla.effective_from<=?
                 AND (alla.effective_to IS NULL OR alla.effective_to>=?)) assignmentCount
-       FROM employee_employment_histories h
+       FROM operational_employee_employment_histories h
        JOIN employees e ON e.id=h.employee_id
        JOIN employee_statuses es ON es.id=h.employee_status_id
-       LEFT JOIN employee_shift_assignments esa ON esa.employee_id=e.id
+       LEFT JOIN operational_employee_shift_assignments esa ON esa.employee_id=e.id
         AND esa.effective_from<=? AND (esa.effective_to IS NULL OR esa.effective_to>=?)
        LEFT JOIN shifts sh ON sh.id=esa.shift_id
       WHERE h.site_id=? AND h.effective_from<=?
@@ -155,9 +155,9 @@ export async function hasDueAttendanceShift(input: {
 }) {
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT DISTINCT sh.end_time endTime,sh.crosses_midnight crossesMidnight
-       FROM employee_employment_histories h
+       FROM operational_employee_employment_histories h
        JOIN employee_statuses es ON es.id=h.employee_status_id AND es.allows_attendance=1
-       JOIN employee_shift_assignments esa ON esa.employee_id=h.employee_id
+       JOIN operational_employee_shift_assignments esa ON esa.employee_id=h.employee_id
         AND esa.effective_from<=? AND (esa.effective_to IS NULL OR esa.effective_to>=?)
        JOIN shifts sh ON sh.id=esa.shift_id AND sh.site_id=h.site_id
       WHERE h.site_id=? AND h.effective_from<=?
@@ -182,9 +182,9 @@ export async function getAttendanceShiftDueState(input: {
 }) {
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT DISTINCT sh.end_time endTime,sh.crosses_midnight crossesMidnight
-       FROM employee_employment_histories h
+       FROM operational_employee_employment_histories h
        JOIN employee_statuses es ON es.id=h.employee_status_id AND es.allows_attendance=1
-       JOIN employee_shift_assignments esa ON esa.employee_id=h.employee_id
+       JOIN operational_employee_shift_assignments esa ON esa.employee_id=h.employee_id
         AND esa.effective_from<=? AND (esa.effective_to IS NULL OR esa.effective_to>=?)
        JOIN shifts sh ON sh.id=esa.shift_id AND sh.site_id=h.site_id AND sh.is_active=1
       WHERE h.site_id=? AND h.effective_from<=?
@@ -322,22 +322,32 @@ export async function finalizeAttendanceDay(input: {
       dateTo: input.businessDate,
     })
 
+    // Lock physical parents: aggregate views do not provide row locks.
+    await conn.query(
+      `SELECT e.id FROM employees e
+        WHERE EXISTS(SELECT 1 FROM operational_employee_employment_histories h
+          WHERE h.employee_id=e.id AND h.site_id=? AND h.effective_from<=?
+            AND (h.effective_to IS NULL OR h.effective_to>=?))
+        ORDER BY e.id FOR UPDATE`,
+      [site.id, input.businessDate, input.businessDate]
+    )
+
     const [rows] = await conn.query<RowDataPacket[]>(
       `SELECT e.id employeeId,e.uid employeeUid,e.full_name employeeName,
               h.id historyId,es.allows_attendance allowsAttendance,
               esa.id assignmentId,esa.work_days_json workDays,
               sh.id shiftId,sh.site_id shiftSiteId,sh.end_time endTime,
               sh.crosses_midnight crossesMidnight,sh.is_active shiftActive,
-              (SELECT COUNT(*) FROM employee_employment_histories allh
+              (SELECT COUNT(*) FROM operational_employee_employment_histories allh
                 WHERE allh.employee_id=e.id AND allh.effective_from<=?
                   AND (allh.effective_to IS NULL OR allh.effective_to>=?)) employmentCount,
-              (SELECT COUNT(*) FROM employee_shift_assignments alla
+              (SELECT COUNT(*) FROM operational_employee_shift_assignments alla
                 WHERE alla.employee_id=e.id AND alla.effective_from<=?
                   AND (alla.effective_to IS NULL OR alla.effective_to>=?)) assignmentCount
-         FROM employee_employment_histories h
+         FROM operational_employee_employment_histories h
          JOIN employees e ON e.id=h.employee_id
          JOIN employee_statuses es ON es.id=h.employee_status_id
-         LEFT JOIN employee_shift_assignments esa ON esa.employee_id=e.id
+         LEFT JOIN operational_employee_shift_assignments esa ON esa.employee_id=e.id
           AND esa.effective_from<=? AND (esa.effective_to IS NULL OR esa.effective_to>=?)
          LEFT JOIN shifts sh ON sh.id=esa.shift_id
         WHERE h.site_id=? AND h.effective_from<=?

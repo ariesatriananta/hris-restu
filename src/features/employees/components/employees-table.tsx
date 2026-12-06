@@ -12,6 +12,7 @@ import {
 } from '@tanstack/react-table'
 import {
   ArrowRightCircle,
+  ArrowRightLeft,
   Copy,
   Eye,
   LoaderCircle,
@@ -19,6 +20,7 @@ import {
   Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import { apiClient } from '@/lib/api-client'
 import { usePersistentRowSelection } from '@/hooks/use-persistent-row-selection'
 import { useSiteScopeFilter } from '@/hooks/use-site-scope-filter'
@@ -40,7 +42,9 @@ import {
   DataTablePagination,
   DataTableToolbar,
 } from '@/components/data-table'
+import { hasPermission } from '@/features/auth/permissions'
 import type { EmployeeLookups } from '../data/queries'
+import { canAssignSiteAssistance } from '../data/site-assistances'
 import type {
   Employee,
   EmployeeOnboardingReadinessItem,
@@ -57,6 +61,7 @@ import {
   formatDate,
   statusLabel,
 } from '../utils'
+import { SiteAssistanceDialog } from './site-assistance-dialog'
 
 const filters = [
   {
@@ -122,6 +127,8 @@ export function EmployeesTable({
   const selection = usePersistentRowSelection(data.items, (row) => row.uid)
   const { rowSelection } = selection
   const [isCopying, setCopying] = useState(false)
+  const [assistanceOpen, setAssistanceOpen] = useState(false)
+  const session = useAuthStore((state) => state.session)
   const { effectiveSites } = useSiteScopeFilter(
     Array.isArray(search.site) ? search.site : undefined
   )
@@ -339,6 +346,35 @@ export function EmployeesTable({
         entityName='karyawan'
         selectedCount={selection.selectedItems.length}
       >
+        {hasPermission(session, 'employees.manage') && (
+          <Button
+            size='sm'
+            variant='outline'
+            disabled={isFetching}
+            onClick={() => {
+              if (
+                !selection.selectedItems.length ||
+                selection.selectedItems.length > 50
+              ) {
+                toast.error('Pilih 1–50 karyawan per proses.')
+                return
+              }
+              if (
+                selection.selectedItems.some(
+                  (employee) => !canAssignSiteAssistance(employee)
+                )
+              ) {
+                toast.error(
+                  'Perbantuan hanya untuk Borongan/Training yang aktif.'
+                )
+                return
+              }
+              setAssistanceOpen(true)
+            }}
+          >
+            <ArrowRightLeft /> Perbantuan Site
+          </Button>
+        )}
         <Button
           size='sm'
           variant='outline'
@@ -377,6 +413,11 @@ export function EmployeesTable({
           Copy ke Sistem Lama
         </Button>
       </DataTableBulkActions>
+      <SiteAssistanceDialog
+        employees={selection.selectedItems}
+        open={assistanceOpen}
+        onOpenChange={setAssistanceOpen}
+      />
       {isFetching && (
         <div
           role='status'
@@ -468,6 +509,11 @@ export function EmployeesTable({
                     </Badge>
                     {employee.isPocokan && (
                       <Badge variant='secondary'>Pocokan</Badge>
+                    )}
+                    {employee.assistance && (
+                      <Badge variant='outline'>
+                        Perbantuan {employee.assistance.hostSite}
+                      </Badge>
                     )}
                   </div>
                   {employee.contractSummary && (

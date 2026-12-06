@@ -1,3 +1,4 @@
+import { bpjsChargeScopeSql, bpjsHomeSiteSql } from './payroll-bpjs-assistance.js'
 import { pieceRateProductionScope } from './payroll-production-scope.js'
 import type { RowDataPacket } from 'mysql2'
 import type { Pool, PoolConnection } from 'mysql2/promise'
@@ -166,7 +167,7 @@ async function evaluatePieceRatePayrollReadiness(
                        AND (component_history.effective_to IS NULL OR component_history.effective_to>=?)
                   )) activeComponentCount
             ,COALESCE(SUM(NOT EXISTS (
-                SELECT 1 FROM employee_employment_histories payroll_history
+                SELECT 1 FROM payroll_employee_snapshot_histories payroll_history
                 JOIN employee_types payroll_type
                   ON payroll_type.id=payroll_history.employee_type_id
                  AND payroll_type.payroll_basis='PIECE_RATE'
@@ -215,8 +216,8 @@ async function evaluatePieceRatePayrollReadiness(
          WHERE acr.site_id=? AND acr.approval_status='PENDING'
            AND acr.start_date<=? AND acr.end_date>=?) pendingClassifications,
        (SELECT COUNT(DISTINCT first_history.employee_id)
-          FROM employee_employment_histories first_history
-          JOIN employee_employment_histories second_history
+          FROM operational_employee_employment_histories first_history
+          JOIN operational_employee_employment_histories second_history
             ON second_history.employee_id=first_history.employee_id
            AND second_history.id>first_history.id
            AND second_history.effective_from<=COALESCE(first_history.effective_to,'9999-12-31')
@@ -324,8 +325,8 @@ async function evaluatePieceRatePayrollReadiness(
          FROM dates d
         WHERE EXISTS (
           SELECT 1
-            FROM employee_shift_assignments esa
-            JOIN employee_employment_histories eh ON eh.employee_id=esa.employee_id
+            FROM operational_employee_shift_assignments esa
+            JOIN operational_employee_employment_histories eh ON eh.employee_id=esa.employee_id
             JOIN employee_statuses es ON es.id=eh.employee_status_id
            WHERE eh.site_id=? AND es.allows_attendance=1
              AND esa.effective_from<=d.business_date
@@ -524,10 +525,12 @@ async function evaluatePieceRatePayrollReadiness(
           )
          SELECT
           (SELECT COUNT(*) FROM payroll_bpjs_policies policy WHERE policy.policy_year=YEAR(?) AND policy.status='ACTIVE') policyCount,
-          (SELECT COUNT(*) FROM site_minimum_wages wage WHERE wage.site_id=? AND wage.wage_year=YEAR(?) AND wage.status='ACTIVE') minimumWageCount,
-          (SELECT COUNT(*) FROM payroll_bpjs_monthly_settlements settlement JOIN population ON population.employee_id=settlement.employee_id WHERE settlement.contribution_month=CONCAT(?,'-01') AND settlement.payroll_period_id<>?) duplicateSettlements,
+          (SELECT IF(COUNT(*)=0,1,0) FROM
+            (SELECT employee_id,${Number(period.siteId)} site_id,${Number(period.id)} payroll_period_id FROM population) target
+            WHERE ${bpjsChargeScopeSql('target')} AND NOT EXISTS (SELECT 1 FROM site_minimum_wages wage WHERE wage.site_id=${bpjsHomeSiteSql('target.employee_id', `(SELECT period_end FROM payroll_periods WHERE id=target.payroll_period_id)`)} AND wage.wage_year=YEAR(?) AND wage.status='ACTIVE')) minimumWageCount,
+          (SELECT COUNT(*) FROM payroll_bpjs_monthly_settlements settlement JOIN (SELECT employee_id,${Number(period.siteId)} site_id,${Number(period.id)} payroll_period_id FROM population) target ON target.employee_id=settlement.employee_id WHERE settlement.contribution_month=CONCAT(?,'-01') AND settlement.payroll_period_id<>? AND ${bpjsChargeScopeSql('target')}) duplicateSettlements,
           (SELECT COUNT(*) FROM employees employee JOIN population ON population.employee_id=employee.id WHERE (employee.bpjs_health_number IS NULL OR TRIM(employee.bpjs_health_number)='' OR employee.bpjs_employment_number IS NULL OR TRIM(employee.bpjs_employment_number)='')) missingBpjsNumbers`,
-        [period.siteId,period.periodStart,period.periodEnd,period.periodEnd,period.periodStart,period.siteId,period.periodEnd,period.periodStart,period.id,`${contributionMonth}-01`,period.siteId,`${contributionMonth}-01`,contributionMonth,period.id]
+        [period.siteId,period.periodStart,period.periodEnd,period.periodEnd,period.periodStart,period.siteId,period.periodEnd,period.periodStart,period.id,`${contributionMonth}-01`,`${contributionMonth}-01`,contributionMonth,period.id]
       )
       const bpjs=bpjsRows[0]??{}
       if(number(bpjs.policyCount)!==1) blockers.push(issue('BPJS_POLICY_MISSING','Kebijakan BPJS aktif untuk tahun iuran belum tersedia.',1,'BLOCKER','POLICY','/payroll/skema-upah?tab=bpjs'))
@@ -654,9 +657,9 @@ async function evaluateTimeBasedPayrollReadiness(
         WHERE request.site_id=? AND request.start_date<=? AND request.end_date>=?
           AND request.approval_status='PENDING') pendingClassifications,
        (SELECT COUNT(DISTINCT first_history.employee_id)
-          FROM employee_employment_histories first_history
+          FROM operational_employee_employment_histories first_history
           JOIN employee_types first_type ON first_type.id=first_history.employee_type_id AND first_type.code=?
-          JOIN employee_employment_histories second_history ON second_history.employee_id=first_history.employee_id
+          JOIN operational_employee_employment_histories second_history ON second_history.employee_id=first_history.employee_id
              AND second_history.id>first_history.id
              AND second_history.effective_from<=COALESCE(first_history.effective_to,'9999-12-31')
              AND first_history.effective_from<=COALESCE(second_history.effective_to,'9999-12-31')
@@ -667,14 +670,14 @@ async function evaluateTimeBasedPayrollReadiness(
           JOIN payroll_component_types component_type ON component_type.id=component.payroll_component_type_id
          WHERE component.is_active=1 AND component_type.calculation_method='FORMULA'
            AND component.effective_from<=? AND (component.effective_to IS NULL OR component.effective_to>=?)
-           AND EXISTS (SELECT 1 FROM employee_employment_histories history
+           AND EXISTS (SELECT 1 FROM operational_employee_employment_histories history
              JOIN employee_types history_type ON history_type.id=history.employee_type_id AND history_type.code=?
             WHERE history.employee_id=component.employee_id AND history.site_id=?
               AND history.effective_from<=? AND (history.effective_to IS NULL OR history.effective_to>=?))) unsupportedFormula,
        (SELECT COUNT(*) FROM employee_payroll_components component
          WHERE component.is_active=1
            AND component.effective_from<=? AND (component.effective_to IS NULL OR component.effective_to>=?)
-           AND EXISTS (SELECT 1 FROM employee_employment_histories history
+           AND EXISTS (SELECT 1 FROM operational_employee_employment_histories history
              JOIN employee_types history_type ON history_type.id=history.employee_type_id AND history_type.code=?
             WHERE history.employee_id=component.employee_id AND history.site_id=?
               AND history.effective_from<=? AND (history.effective_to IS NULL OR history.effective_to>=?))) recurringComponents,
@@ -716,8 +719,8 @@ async function evaluateTimeBasedPayrollReadiness(
      ), expected AS (
        SELECT dates.business_date
          FROM dates
-        WHERE EXISTS (SELECT 1 FROM employee_shift_assignments assignment
-          JOIN employee_employment_histories history ON history.employee_id=assignment.employee_id
+        WHERE EXISTS (SELECT 1 FROM operational_employee_shift_assignments assignment
+          JOIN operational_employee_employment_histories history ON history.employee_id=assignment.employee_id
           JOIN employee_types employee_type ON employee_type.id=history.employee_type_id AND employee_type.code=?
           JOIN employee_statuses employee_status ON employee_status.id=history.employee_status_id AND employee_status.allows_attendance=1
          WHERE history.site_id=? AND assignment.effective_from<=dates.business_date

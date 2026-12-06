@@ -216,7 +216,7 @@ describe('Attendance batch tools API', () => {
       payrollSnapshotCount: 0,
     }
     mocks.connectionQuery.mockImplementation(async (sql: string) => {
-      if (sql.includes('FROM employee_employment_histories eh')) {
+      if (sql.includes('FROM operational_employee_employment_histories eh')) {
         return [[candidate]]
       }
       if (sql.includes('(SELECT COUNT(*) FROM attendance_records')) {

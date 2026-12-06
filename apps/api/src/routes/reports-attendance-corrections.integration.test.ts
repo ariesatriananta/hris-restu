@@ -185,7 +185,7 @@ describe('Laporan Koreksi Attendance API', () => {
     expect(summarySql).toContain('businessDate BETWEEN ? AND ?')
     expect(summarySql).toContain('siteCode IN (?)')
     expect(summarySql).toContain(
-      'LEFT JOIN employee_employment_histories eh ON eh.id=('
+      'LEFT JOIN operational_employee_employment_histories eh ON eh.id=('
     )
     expect(summarySql).toContain('(eh.site_id=ar.site_id) historySiteMatches')
     expect(summarySql).not.toContain('ac.reason')

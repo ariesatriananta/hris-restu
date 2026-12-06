@@ -1,3 +1,4 @@
+import { bpjsChargeScopeSql } from './payroll-bpjs-assistance.js'
 import { pieceRateProductionScope } from './payroll-production-scope.js'
 import type { RowDataPacket } from 'mysql2'
 import type { Pool, PoolConnection } from 'mysql2/promise'
@@ -105,10 +106,15 @@ async function inspectTimeBasedRunIntegrity(
     : `COALESCE((SELECT COUNT(*) FROM ${detailTable} detail
          JOIN payroll_employee_results result ON result.id=detail.payroll_employee_result_id
          LEFT JOIN employee_daily_rate_histories rate ON rate.id=detail.employee_daily_rate_history_id
+         LEFT JOIN employee_site_assistances assistance ON assistance.id=detail.site_assistance_id
         WHERE result.payroll_run_id=pr.id AND (
-          rate.id IS NULL OR rate.status<>'ACTIVE' OR rate.employee_type_code<>? OR
-          NOT (rate.daily_rate<=>detail.daily_rate_snapshot) OR
-          NOT (rate.currency<=>'IDR')
+          CASE WHEN detail.site_assistance_id IS NOT NULL THEN
+            assistance.id IS NULL OR assistance.status<>'ACTIVE' OR
+            assistance.employee_id<>result.employee_id OR assistance.host_site_id<>result.site_id OR
+            NOT (assistance.training_daily_rate<=>detail.daily_rate_snapshot) OR
+            assistance.effective_from>detail.business_date OR (assistance.effective_to IS NOT NULL AND assistance.effective_to<detail.business_date)
+          ELSE rate.id IS NULL OR rate.status<>'ACTIVE' OR rate.employee_type_code<>? OR
+            NOT (rate.daily_rate<=>detail.daily_rate_snapshot) OR NOT (rate.currency<=>'IDR') END
         )),0) rateDrift, 0 salaryDrift,`
   const resultMismatch = isMonthly
     ? `NOT (result.basic_salary_amount<=>monthly.prorated_basic_salary) OR
@@ -140,7 +146,7 @@ async function inspectTimeBasedRunIntegrity(
   const dailyScheduleMismatch = isMonthly
     ? `NOT (detail.is_scheduled<=>COALESCE(attendance.calendar_day_type='WORKDAY' AND (
           attendance.calendar_reason_type='WORKDAY_OVERRIDE' OR EXISTS(
-            SELECT 1 FROM employee_shift_assignments assignment
+            SELECT 1 FROM operational_employee_shift_assignments assignment
             JOIN shifts shift_row ON shift_row.id=assignment.shift_id AND shift_row.site_id=result.site_id
             WHERE assignment.employee_id=result.employee_id
               AND assignment.effective_from<=detail.business_date
@@ -152,7 +158,7 @@ async function inspectTimeBasedRunIntegrity(
           WHEN detail.is_scheduled=1 AND attendance.attendance_status='PERMISSION' THEN 'PERMISSION'
           ELSE 'NONE' END)`
     : `NOT (detail.is_scheduled<=>EXISTS(
-          SELECT 1 FROM employee_shift_assignments assignment
+          SELECT 1 FROM operational_employee_shift_assignments assignment
           JOIN shifts shift_row ON shift_row.id=assignment.shift_id AND shift_row.site_id=result.site_id
           WHERE assignment.employee_id=result.employee_id
             AND assignment.effective_from<=detail.business_date
@@ -184,7 +190,7 @@ async function inspectTimeBasedRunIntegrity(
                     AND holiday_rule.cancelled_at IS NULL
                     AND (linked_event.id IS NULL OR linked_event.cancelled_at IS NULL)) THEN 0
               ELSE COALESCE(JSON_CONTAINS((SELECT assignment.work_days_json
-                FROM employee_shift_assignments assignment
+                FROM operational_employee_shift_assignments assignment
                 JOIN shifts shift_row ON shift_row.id=assignment.shift_id AND shift_row.site_id=schedule_result.site_id
                 WHERE assignment.employee_id=schedule_result.employee_id
                   AND assignment.effective_from<=? AND (assignment.effective_to IS NULL OR assignment.effective_to>=?)
@@ -241,14 +247,14 @@ async function inspectTimeBasedRunIntegrity(
           (SELECT COUNT(*) FROM payroll_employee_component_details detail WHERE detail.payroll_employee_result_id=result.id
             AND detail.source_type='MANUAL')) componentCountDrift,
        ((SELECT COUNT(*) FROM (
-          SELECT DISTINCT history.employee_id FROM employee_employment_histories history
+          SELECT DISTINCT history.employee_id FROM operational_employee_employment_histories history
           JOIN employee_types employee_type ON employee_type.id=history.employee_type_id AND employee_type.code=?
           JOIN employee_statuses employee_status ON employee_status.id=history.employee_status_id AND employee_status.allows_attendance=1
           WHERE history.site_id=? AND history.effective_from<=? AND (history.effective_to IS NULL OR history.effective_to>=?)) expected
           LEFT JOIN payroll_employee_results result ON result.payroll_run_id=pr.id AND result.employee_id=expected.employee_id
           WHERE result.id IS NULL)
         +(SELECT COUNT(*) FROM payroll_employee_results result WHERE result.payroll_run_id=pr.id AND NOT EXISTS(
-          SELECT 1 FROM employee_employment_histories history
+          SELECT 1 FROM operational_employee_employment_histories history
           JOIN employee_types employee_type ON employee_type.id=history.employee_type_id AND employee_type.code=?
           JOIN employee_statuses employee_status ON employee_status.id=history.employee_status_id AND employee_status.allows_attendance=1
           WHERE history.employee_id=result.employee_id AND history.site_id=?
@@ -260,7 +266,7 @@ async function inspectTimeBasedRunIntegrity(
           WHERE result.payroll_run_id=pr.id AND (${dailyScheduleMismatch}))
         +(SELECT COUNT(*) FROM (
           SELECT result.id resultId,dates.business_date FROM payroll_employee_results result CROSS JOIN dates
-          JOIN employee_employment_histories history ON history.employee_id=result.employee_id AND history.site_id=result.site_id
+          JOIN operational_employee_employment_histories history ON history.employee_id=result.employee_id AND history.site_id=result.site_id
             AND history.effective_from<=dates.business_date AND (history.effective_to IS NULL OR history.effective_to>=dates.business_date)
           JOIN employee_types employee_type ON employee_type.id=history.employee_type_id AND employee_type.code=?
           JOIN employee_statuses employee_status ON employee_status.id=history.employee_status_id AND employee_status.allows_attendance=1
@@ -269,7 +275,7 @@ async function inspectTimeBasedRunIntegrity(
           WHERE detail.id IS NULL)
         +(SELECT COUNT(*) FROM ${detailTable} detail JOIN payroll_employee_results result ON result.id=detail.payroll_employee_result_id
           WHERE result.payroll_run_id=pr.id AND NOT EXISTS(
-            SELECT 1 FROM employee_employment_histories history
+            SELECT 1 FROM operational_employee_employment_histories history
             JOIN employee_types employee_type ON employee_type.id=history.employee_type_id AND employee_type.code=?
             JOIN employee_statuses employee_status ON employee_status.id=history.employee_status_id AND employee_status.allows_attendance=1
             WHERE history.employee_id=result.employee_id AND history.site_id=result.site_id
@@ -446,7 +452,11 @@ export async function inspectPayrollRunIntegrity(
            (SELECT COUNT(*) FROM employee_payroll_components recurring
              WHERE recurring.employee_id=result.employee_id AND recurring.is_active=1
                AND recurring.effective_from<=?
-               AND (recurring.effective_to IS NULL OR recurring.effective_to>=?))
+               AND (recurring.effective_to IS NULL OR recurring.effective_to>=?)
+               AND EXISTS (SELECT 1 FROM employee_employment_histories home_component
+                 WHERE home_component.employee_id=result.employee_id AND home_component.site_id=result.site_id
+                   AND home_component.effective_from<=(SELECT period_end FROM payroll_periods WHERE id=result.payroll_period_id)
+                   AND (home_component.effective_to IS NULL OR home_component.effective_to>=(SELECT period_start FROM payroll_periods WHERE id=result.payroll_period_id))))
            <>
            (SELECT COUNT(*) FROM payroll_employee_component_details detail
              WHERE detail.payroll_employee_result_id=result.id AND detail.source_type='RECURRING')
@@ -581,7 +591,7 @@ export async function inspectPayrollRunIntegrity(
     const [bpjsRows] = await executor.query<RowDataPacket[]>(
       `SELECT
          ABS(
-           (SELECT COUNT(*) FROM payroll_employee_results result WHERE result.payroll_run_id=?) -
+           (SELECT COUNT(*) FROM payroll_employee_results result WHERE result.payroll_run_id=? AND ${bpjsChargeScopeSql()}) -
            (SELECT COUNT(*) FROM payroll_employee_bpjs_details detail
              JOIN payroll_employee_results result ON result.id=detail.payroll_employee_result_id
             WHERE result.payroll_run_id=?)

@@ -233,10 +233,10 @@ export async function loadAttendanceRecapProjection(
             TIME_FORMAT(sh.start_time,'%H:%i') shiftStartTime,
             TIME_FORMAT(sh.end_time,'%H:%i') shiftEndTime,
             sh.site_id shiftSiteId,sh.crosses_midnight crossesMidnight,
-            (SELECT COUNT(*) FROM employee_employment_histories allh
+            (SELECT COUNT(*) FROM operational_employee_employment_histories allh
               WHERE allh.employee_id=e.id AND allh.effective_from<=d.business_date
                 AND (allh.effective_to IS NULL OR allh.effective_to>=d.business_date)) employmentCount,
-            (SELECT COUNT(*) FROM employee_shift_assignments alla
+            (SELECT COUNT(*) FROM operational_employee_shift_assignments alla
               WHERE alla.employee_id=e.id AND alla.effective_from<=d.business_date
                 AND (alla.effective_to IS NULL OR alla.effective_to>=d.business_date)) assignmentCount,
             ar.uid attendanceUid,ar.site_id attendanceSiteId,
@@ -253,7 +253,7 @@ export async function loadAttendanceRecapProjection(
               THEN DATE_ADD(TIMESTAMP(d.business_date,sh.end_time),INTERVAL 1 DAY)
               ELSE TIMESTAMP(d.business_date,sh.end_time) END,'%Y-%m-%d %H:%i:%s') scheduledEndAt
        FROM (${dateTableSql}) d
-       JOIN employee_employment_histories h
+       JOIN operational_employee_employment_histories h
          ON h.effective_from<=d.business_date
         AND (h.effective_to IS NULL OR h.effective_to>=d.business_date)
         AND h.site_id IN (${sitePlaceholders})
@@ -267,7 +267,7 @@ export async function loadAttendanceRecapProjection(
        LEFT JOIN production_module_sections pms ON pms.id=h.production_module_section_id
        LEFT JOIN production_modules pm ON pm.id=pms.production_module_id
        LEFT JOIN production_sections ps ON ps.id=pms.production_section_id
-       LEFT JOIN employee_shift_assignments esa
+       LEFT JOIN operational_employee_shift_assignments esa
          ON esa.employee_id=e.id AND esa.effective_from<=d.business_date
         AND (esa.effective_to IS NULL OR esa.effective_to>=d.business_date)
        LEFT JOIN shifts sh ON sh.id=esa.shift_id

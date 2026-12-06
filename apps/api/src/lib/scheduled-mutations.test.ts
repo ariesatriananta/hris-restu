@@ -36,6 +36,8 @@ describe('scheduled employee site transfer shift lifecycle', () => {
     conflicts = []
     contracts = []
     mocks.query.mockImplementation(async (sql: string) => {
+      if (sql === 'SELECT id FROM employees WHERE id=? FOR UPDATE') return [[{ id: 1 }]]
+      if (sql.includes('SELECT uid FROM employee_site_assistances')) return [[]]
       if (sql.includes('DATE_FORMAT(sm.effective_from')) return [[row]]
       if (sql.includes('s.is_active siteActive')) return [[{
         siteActive: 1, typeActive: 1, mappingActive: 1,

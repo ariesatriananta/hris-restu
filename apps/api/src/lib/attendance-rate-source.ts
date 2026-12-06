@@ -21,7 +21,7 @@ export async function loadAttendanceRateSource(
   const daySlots = days.map(() => '?').join(',')
   // Include employees known through facts, even when their placement history is missing.
   // Then load ALL sites' histories for these people, so a conflicting transfer is detected.
-  const candidates = `SELECT employee_id FROM employee_employment_histories
+  const candidates = `SELECT employee_id FROM operational_employee_employment_histories
     WHERE site_id=? AND status='ACTIVE' AND effective_from<=? AND (effective_to IS NULL OR effective_to>=?)
     UNION SELECT employee_id FROM attendance_records WHERE site_id=? AND business_date IN (${daySlots})
     UNION SELECT employee_id FROM production_transactions WHERE site_id=? AND business_date BETWEEN ? AND ? AND status='POSTED'`
@@ -48,7 +48,7 @@ export async function loadAttendanceRateSource(
     `SELECT h.id,h.employee_id employeeId,h.site_id siteId,t.code employeeType,
     es.code employeeStatus,h.status,DATE_FORMAT(h.effective_from,'%Y-%m-%d') effectiveFrom,
     DATE_FORMAT(h.effective_to,'%Y-%m-%d') effectiveTo,pm.id moduleId,pm.site_id moduleSiteId
-    FROM employee_employment_histories h
+    FROM operational_employee_employment_histories h
     JOIN employee_types t ON t.id=h.employee_type_id JOIN employee_statuses es ON es.id=h.employee_status_id
     LEFT JOIN production_module_sections pms ON pms.id=h.production_module_section_id
     LEFT JOIN production_modules pm ON pm.id=pms.production_module_id
@@ -59,7 +59,7 @@ export async function loadAttendanceRateSource(
   const assignments = await read(
     `SELECT a.id,a.employee_id employeeId,a.site_id siteId,a.production_job_id jobId,
     a.status,a.is_primary isPrimary,DATE_FORMAT(a.effective_from,'%Y-%m-%d') effectiveFrom,
-    DATE_FORMAT(a.effective_to,'%Y-%m-%d') effectiveTo FROM employee_job_assignments a
+    DATE_FORMAT(a.effective_to,'%Y-%m-%d') effectiveTo FROM operational_employee_job_assignments a
     WHERE a.status='ACTIVE' AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)
     AND a.employee_id IN (${candidates}) ORDER BY a.employee_id,a.effective_from,a.id`,
     [date, window.from, ...candidateParams]

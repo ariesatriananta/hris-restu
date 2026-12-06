@@ -95,6 +95,7 @@ import { KpiVisibilityMenu } from '@/components/kpi-visibility-menu'
 import { Main } from '@/components/layout/main'
 import { hasPermission } from '@/features/auth/permissions'
 import { formatIdAmountInput, normalizeIdAmount } from './amount-input'
+import { BpjsAssistanceTransfer } from './bpjs-assistance-transfer'
 import {
   useCalculatePayroll,
   useCancelPayrollManualComponent,
@@ -314,6 +315,15 @@ export function PayrollSimulationPage({
               blockers={period.data.readiness.blockers.length}
               warnings={period.data.readiness.warnings.length}
             />
+            {employeeType === 'BORONGAN' &&
+              period.data.deductBpjs &&
+              run.data?.status === 'COMPLETED' && (
+                <BpjsAssistanceTransfer
+                  periodUid={periodUid}
+                  runUid={runUid}
+                  canCalculate={canCalculate}
+                />
+              )}
             {monthly && (
               <Alert className='border-indigo-200 bg-indigo-50/60 dark:bg-indigo-950/20'>
                 <ShieldAlert />

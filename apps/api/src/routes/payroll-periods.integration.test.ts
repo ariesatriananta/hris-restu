@@ -273,6 +273,25 @@ describe('Payroll periods API', () => {
     expect(mocks.rollback).toHaveBeenCalledOnce()
   })
 
+  it('pembatalan DRAFT melepaskan otorisasi BPJS tujuan sebelum membatalkan periode', async () => {
+    mocks.query.mockImplementation(async (sql: unknown) => {
+      const statement = String(sql)
+      if (statement.includes('WHERE pp.uid=?')) return [[{ ...periodRow, status: 'DRAFT' }]]
+      if (statement.includes('FROM payroll_bpjs_transfer_authorizations transfer')) return [[{ id: 4, settlementId: 9 }]]
+      return [[]]
+    })
+    const response = await request(`/periods/${periodRow.uid}/cancel`, {
+      method: 'POST', body: { reason: 'Periode tujuan salah dibuat.' },
+    })
+    expect(response.status).toBe(200)
+    const statements = mocks.execute.mock.calls.map(([sql]) => String(sql))
+    const release = statements.findIndex(sql => sql.includes('DELETE FROM payroll_bpjs_transfer_authorizations'))
+    const cancel = statements.findIndex(sql => sql.includes("SET status='CANCELLED'"))
+    expect(release).toBeGreaterThanOrEqual(0)
+    expect(cancel).toBeGreaterThan(release)
+    expect(mocks.commit).toHaveBeenCalledOnce()
+  })
+
   it('SUPER_ADMIN melewati permission dan akses site', async () => {
     mocks.query.mockResolvedValueOnce([
       [{ uid: periodRow.siteUid, code: 'KLATEN', name: 'Klaten' }],
@@ -344,6 +363,8 @@ describe('Payroll periods API', () => {
     mocks.query.mockImplementation(async (sql: unknown) => {
       const statement = String(sql)
       if (statement.includes('WHERE pp.uid=?')) return [[periodRow]]
+      if (statement.includes('FROM payroll_bpjs_transfer_authorizations transfer')) return [[{ id: 4, settlementId: 9 }]]
+      if (statement.includes('SELECT DISTINCT home.id')) return [[{ id: 99, siteId: 1, status: 'CALCULATED', siteCode: 'SEMARANG' }]]
       if (statement.includes('processingRuns'))
         return [[{
           runs: 2,
@@ -408,5 +429,13 @@ describe('Payroll periods API', () => {
         String(call[0]).includes('payroll_locked_at=NULL')
       )
     ).toBe(true)
+    const responseBody = await response.json() as { data: { homeRequiresRecalculation: boolean } }
+    expect(responseBody.data.homeRequiresRecalculation).toBe(true)
+    const statements = mocks.execute.mock.calls.map(([sql]) => String(sql))
+    const clearHostSnapshot = statements.findIndex(sql => sql.includes('DELETE detail FROM payroll_employee_bpjs_details'))
+    const restoreHome = statements.findIndex(sql => sql.includes('UPDATE payroll_bpjs_monthly_settlements SET payroll_period_id'))
+    const deleteHost = statements.findIndex(sql => sql.includes('DELETE FROM payroll_periods WHERE id=?'))
+    expect(restoreHome).toBeGreaterThan(clearHostSnapshot)
+    expect(deleteHost).toBeGreaterThan(restoreHome)
   })
 })

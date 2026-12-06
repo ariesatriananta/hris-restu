@@ -1,3 +1,4 @@
+import { assertNoSiteAssistance } from '../lib/employee-site-assistance.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { Router, type Request } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
@@ -156,6 +157,7 @@ async function loadHistoryContext(
   )
   const employee = employeeRows[0]
   if (!employee) throw new ApiError(404, 'Karyawan tidak ditemukan.')
+  if (lock) await assertNoSiteAssistance(executor as PoolConnection, Number(employee.id), input.effectiveFrom, input.effectiveTo)
 
   const [shiftRows] = await executor.query<RowDataPacket[]>(
     `SELECT sh.id,sh.uid,sh.name,sh.site_id siteId,sh.start_time startTime,
@@ -877,6 +879,7 @@ async function applyPlannedAssignment(
   changeReason?: string,
   invalidatedSites?: Set<number>
 ) {
+  await assertNoSiteAssistance(conn, Number(context.employee.id), input.effectiveFrom, input.effectiveTo)
   const affected = new Set(context.affectedIds)
   const insertedSegments: Array<{
     id: number
@@ -1251,7 +1254,8 @@ attendanceShiftHistoryRouter.post(
       }
 
       stage = 'menyusun ulang periode penugasan'
-      const affected = new Set(context.affectedIds)
+      await assertNoSiteAssistance(conn, Number(context.employee.id), input.effectiveFrom, input.effectiveTo)
+  const affected = new Set(context.affectedIds)
       const insertedSegments: Array<{ id: number; uid: string; segment: ShiftAssignmentTimelineSegment }> = []
       for (const segment of context.timeline) {
         if (segment.change === 'UNCHANGED') continue

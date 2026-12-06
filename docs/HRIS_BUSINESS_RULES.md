@@ -14,6 +14,19 @@ Project ini adalah HRIS internal PT Restu Sejati Inti Abadi untuk tiga site oper
 
 ## Aturan bisnis penting
 
+- Perbantuan Antar-Site berlaku untuk Borongan/Training aktif. Nomor karyawan,
+  kontrak, status, dan penempatan master tetap site asal. Tanggal mulai wajib;
+  tanggal selesai boleh kosong sampai HR mengakhiri perbantuan. Hari terakhir
+  di site tujuan bersifat inklusif; hari berikutnya otomatis kembali ke asal.
+  Tidak boleh ada dua penugasan yang bertumpang-tindih. Absen, kalender/shift,
+  modul/bagian, pekerjaan, tarif, hasil kerja, dan payroll mengikuti site efektif
+  pada tanggal kerja. Training memakai upah harian tujuan yang dicatat saat
+  penugasan; hasil produksinya tetap tidak menjadi upah borongan. Komponen
+  berulang dan pinjaman tetap di asal. BPJS Borongan tetap memakai aturan/UMK
+  asal dan hanya dipotong satu kali per bulan; pengalihan ke payroll tujuan
+  harus dikonfirmasi HR jika penghasilan asal tidak mencukupi. Perubahan jadwal
+  tidak boleh menimpa absen/produksi/finalisasi/payroll yang sudah diproses.
+
 - Pocokan adalah penanda administratif kondisi terakhir pada Master Karyawan,
   bukan jenis karyawan atau skema upah baru. Data lama dan registrasi/import baru
   default bukan Pocokan. Asal Pabrik opsional (maksimal 150 karakter) dan

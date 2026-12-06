@@ -1,3 +1,4 @@
+import { employeeShiftScope } from '../lib/employee-operational-point.js'
 import { randomUUID } from 'node:crypto'
 import { Router, type Request } from 'express'
 import type { QueryError, ResultSetHeader, RowDataPacket } from 'mysql2'
@@ -336,24 +337,25 @@ attendanceTerminalRouter.post(
       ) {
         return await reject('Karyawan tidak aktif untuk Attendance.')
       }
-      if (employee.site !== device.site) {
-        return await reject('Karyawan tidak terdaftar pada site perangkat ini.')
-      }
+      // Site eligibility follows the effective shift, including temporary assistance.
+      // The employee master deliberately retains the home site.
 
+      const shiftScope = employeeShiftScope(Number(employee.id))
       let assignment: ShiftContext
       let attendance: AttendanceContext | undefined
       let businessDate: string
 
       if (input.eventType === 'CLOCK_OUT') {
         const [openRows] = await conn.query<RowDataPacket[]>(
-          `SELECT ar.id,ar.uid,ar.attendance_status attendanceStatus,
+          `${shiftScope.sql}
+           SELECT ar.id,ar.uid,ar.attendance_status attendanceStatus,
                   ar.clock_in_at clockInAt,ar.clock_out_at clockOutAt,
                   DATE_FORMAT(ar.business_date,'%Y-%m-%d') businessDate,
                   sh.id shiftId,sh.start_time startTime,sh.end_time endTime,
                   sh.crosses_midnight crossesMidnight,
                   sh.late_tolerance_minutes lateToleranceMinutes,
                   sh.early_leave_tolerance_minutes earlyLeaveToleranceMinutes,
-                  (SELECT esa.work_days_json FROM employee_shift_assignments esa
+                  (SELECT esa.work_days_json FROM operational_employee_shift_assignments esa
                     WHERE esa.employee_id=ar.employee_id AND esa.shift_id=ar.shift_id
                       AND esa.effective_from<=ar.business_date
                       AND (esa.effective_to IS NULL OR esa.effective_to>=ar.business_date)
@@ -365,7 +367,7 @@ attendanceTerminalRouter.post(
               AND ar.business_date IN (?,?)
             ORDER BY ar.business_date DESC,ar.id DESC
             FOR UPDATE`,
-          [employee.id, device.siteId, time.currentDate, time.previousDate]
+          [...shiftScope.values, employee.id, device.siteId, time.currentDate, time.previousDate]
         )
         if (openRows.length > 1) {
           return await reject(
@@ -393,21 +395,22 @@ attendanceTerminalRouter.post(
           businessDate = String(open.businessDate)
         } else {
           const [assignmentRows] = await conn.query<RowDataPacket[]>(
-            `SELECT DATE_FORMAT(esa.effective_from,'%Y-%m-%d') effectiveFrom,
+            `${shiftScope.sql}
+             SELECT DATE_FORMAT(esa.effective_from,'%Y-%m-%d') effectiveFrom,
                     DATE_FORMAT(esa.effective_to,'%Y-%m-%d') effectiveTo,
                     esa.work_days_json workDays,sh.id shiftId,
                     sh.start_time startTime,sh.end_time endTime,
                     sh.crosses_midnight crossesMidnight,
                     sh.late_tolerance_minutes lateToleranceMinutes,
                     sh.early_leave_tolerance_minutes earlyLeaveToleranceMinutes
-               FROM employee_shift_assignments esa
+               FROM operational_employee_shift_assignments esa
                JOIN shifts sh ON sh.id=esa.shift_id
               WHERE esa.employee_id=? AND sh.site_id=? AND sh.is_active=1
                 AND esa.effective_from<=?
                 AND (esa.effective_to IS NULL OR esa.effective_to>=?)
               ORDER BY esa.effective_from DESC,esa.id DESC
               FOR UPDATE`,
-            [employee.id, device.siteId, time.currentDate, time.previousDate]
+            [...shiftScope.values, employee.id, device.siteId, time.currentDate, time.previousDate]
           )
           let closest:
             | {
@@ -477,20 +480,21 @@ attendanceTerminalRouter.post(
         }
       } else {
         const [assignmentRows] = await conn.query<RowDataPacket[]>(
-          `SELECT esa.id,DATE_FORMAT(esa.effective_from,'%Y-%m-%d') effectiveFrom,
+          `${shiftScope.sql}
+           SELECT esa.id,DATE_FORMAT(esa.effective_from,'%Y-%m-%d') effectiveFrom,
                   DATE_FORMAT(esa.effective_to,'%Y-%m-%d') effectiveTo,
                   esa.work_days_json workDays,sh.id shiftId,sh.start_time startTime,
                   sh.end_time endTime,sh.crosses_midnight crossesMidnight,
                   sh.late_tolerance_minutes lateToleranceMinutes,
                   sh.early_leave_tolerance_minutes earlyLeaveToleranceMinutes
-             FROM employee_shift_assignments esa
+             FROM operational_employee_shift_assignments esa
              JOIN shifts sh ON sh.id=esa.shift_id
             WHERE esa.employee_id=? AND sh.site_id=? AND sh.is_active=1
               AND esa.effective_from<=?
               AND (esa.effective_to IS NULL OR esa.effective_to>=?)
             ORDER BY esa.effective_from DESC,esa.id DESC
             FOR UPDATE`,
-          [employee.id, device.siteId, time.currentDate, time.previousDate]
+          [...shiftScope.values, employee.id, device.siteId, time.currentDate, time.previousDate]
         )
         const assignments = assignmentRows.filter((candidate) => {
           const candidateDate = shiftBusinessDate({

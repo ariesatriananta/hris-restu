@@ -29,7 +29,7 @@ export type AttendanceImportProposal = {
   site: string
   siteName: string
   shiftId: number
-  shiftAssignmentId: number
+  shiftAssignmentId: number | null
   shiftName: string
   attendanceStatus: 'PRESENT' | 'ABSENT' | 'LEAVE' | 'SICK' | 'PERMISSION'
   clockInAt: string | null
@@ -216,6 +216,14 @@ export async function validateAttendanceImportRows(
     )
   }
 
+  if (lock) {
+    // Lock physical employee rows before reading segmented operational views.
+    await conn.query(
+      `SELECT employee.id FROM employees employee
+        JOIN tmp_attendance_import_rows input ON input.employee_number=employee.employee_number
+        ORDER BY employee.id FOR UPDATE`
+    )
+  }
   const lockClause = lock ? ' FOR UPDATE' : ''
   const [contextRows] = await conn.query<RowDataPacket[]>(
     `SELECT input.import_row_number rowNumber,
@@ -224,7 +232,7 @@ export async function validateAttendanceImportRows(
             history.id historyId,history.site_id siteId,
             status.allows_attendance allowsAttendance,history_type.code employeeType,
             site.code site,site.name siteName,site.is_active siteActive,
-            assignment.id assignmentId,assignment.work_days_json workDays,
+            assignment.id assignmentId,assignment.source_assignment_id sourceAssignmentId,assignment.work_days_json workDays,
             shift.id shiftId,shift.name shiftName,shift.site_id shiftSiteId,
             TIME_FORMAT(shift.start_time,'%H:%i') startTime,
             TIME_FORMAT(shift.end_time,'%H:%i') endTime,
@@ -261,14 +269,14 @@ export async function validateAttendanceImportRows(
        FROM tmp_attendance_import_rows input
        LEFT JOIN employees employee
          ON employee.employee_number=input.employee_number
-       LEFT JOIN employee_employment_histories history
+       LEFT JOIN operational_employee_employment_histories history
          ON history.employee_id=employee.id
         AND history.effective_from<=input.business_date
         AND (history.effective_to IS NULL OR history.effective_to>=input.business_date)
        LEFT JOIN employee_statuses status ON status.id=history.employee_status_id
        LEFT JOIN employee_types history_type ON history_type.id=history.employee_type_id
        LEFT JOIN sites site ON site.id=history.site_id
-       LEFT JOIN employee_shift_assignments assignment
+       LEFT JOIN operational_employee_shift_assignments assignment
          ON assignment.employee_id=employee.id
         AND assignment.effective_from<=input.business_date
         AND (assignment.effective_to IS NULL OR assignment.effective_to>=input.business_date)
@@ -292,7 +300,7 @@ export async function validateAttendanceImportRows(
             rule.id siteRuleId,rule.uid siteRuleUid
        FROM tmp_attendance_import_rows input
        JOIN employees employee ON employee.employee_number=input.employee_number
-       JOIN employee_employment_histories history
+       JOIN operational_employee_employment_histories history
          ON history.employee_id=employee.id
         AND history.effective_from<=input.business_date
         AND (history.effective_to IS NULL OR history.effective_to>=input.business_date)
@@ -507,7 +515,7 @@ export async function validateAttendanceImportRows(
           site: String(context.site),
           siteName: String(context.siteName),
           shiftId: Number(context.shiftId),
-          shiftAssignmentId: Number(context.assignmentId),
+          shiftAssignmentId: context.sourceAssignmentId == null ? null : Number(context.sourceAssignmentId),
           shiftName: String(context.shiftName),
           attendanceStatus:
             attendanceStatus[input.status as keyof typeof attendanceStatus],

@@ -927,6 +927,7 @@ function CreateClassificationDialog({
         </DialogHeader>
         <form id='classification-form' className='grid gap-4' onSubmit={submit}>
           <EmployeePicker
+            asOf={startDate}
             value={employeeUid}
             selected={employee}
             onChange={(item) => {
@@ -1043,11 +1044,13 @@ function CreateClassificationDialog({
 }
 
 function EmployeePicker({
+  asOf,
   value,
   selected,
   onChange,
   siteOptions,
 }: {
+  asOf: string
   value: string
   selected?: AttendanceClassificationEmployee
   onChange: (item: AttendanceClassificationEmployee) => void
@@ -1061,6 +1064,7 @@ function EmployeePicker({
   )
   const employees = useAttendanceClassificationEmployees(
     {
+      asOf,
       query: query.trim() || undefined,
       site: effectiveSite,
       page: 1,

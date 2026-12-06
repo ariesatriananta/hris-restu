@@ -62,6 +62,12 @@ export interface MockFileAttachment {
   url?: string
 }
 export interface Employee {
+  assistance?: {
+    uid: string
+    hostSite: string
+    effectiveFrom: string
+    effectiveTo: string | null
+  } | null
   previousEmployeeUid?: string | null
   previousEmployeeNumber?: string | null
   nextEmployeeUid?: string | null

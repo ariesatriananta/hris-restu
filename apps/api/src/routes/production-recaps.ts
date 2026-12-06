@@ -196,10 +196,10 @@ const projectionFrom = `FROM production_transactions pt
   JOIN sites s ON s.id=pt.site_id
   JOIN production_jobs j ON j.id=pt.production_job_id
   JOIN work_units u ON u.id=pt.unit_id
-  LEFT JOIN employee_employment_histories eh
+  LEFT JOIN operational_employee_employment_histories eh
     ON eh.id=(
       SELECT history.id
-      FROM employee_employment_histories history
+      FROM operational_employee_employment_histories history
       WHERE history.employee_id=pt.employee_id
         AND history.site_id=pt.site_id
         AND history.effective_from<=pt.business_date
@@ -413,7 +413,7 @@ async function loadPlacementTimeline(
             ps.uid productionSectionUid,ps.code productionSectionCode,
             ps.name productionSectionName,
             wg.uid workGroupUid,wg.code workGroupCode,wg.name workGroupName
-       FROM employee_employment_histories eh
+       FROM operational_employee_employment_histories eh
        JOIN employee_types et ON et.id=eh.employee_type_id
        LEFT JOIN positions pos ON pos.id=eh.position_id
        LEFT JOIN departments dept ON dept.id=eh.department_id
@@ -477,9 +477,9 @@ async function loadRevisionRows(auth: AuthContext, input: RecapInput) {
        LEFT JOIN users actor ON actor.id=pr.revised_by
        LEFT JOIN production_transactions replacement
          ON replacement.id=pr.replacement_transaction_id
-       LEFT JOIN employee_employment_histories eh
+       LEFT JOIN operational_employee_employment_histories eh
          ON eh.id=(
-           SELECT history.id FROM employee_employment_histories history
+           SELECT history.id FROM operational_employee_employment_histories history
            WHERE history.employee_id=pt.employee_id
              AND history.site_id=pt.site_id
              AND history.effective_from<=pt.business_date

@@ -200,26 +200,29 @@ export async function previewTimeBasedPopulation(
               (e.bank_name IS NOT NULL AND TRIM(e.bank_name)<>''
                AND e.bank_account_number IS NOT NULL AND TRIM(e.bank_account_number)<>''
                AND e.bank_account_name IS NOT NULL AND TRIM(e.bank_account_name)<>'') bank_account_complete,
-              eh.site_id,et.code employee_type
+              eh.site_id,et.code employee_type,eh.site_assistance_id
          FROM dates d
-         JOIN employee_employment_histories eh
+         JOIN operational_employee_employment_histories eh
            ON eh.site_id=? AND eh.effective_from<=d.business_date
           AND (eh.effective_to IS NULL OR eh.effective_to>=d.business_date)
          JOIN employees e ON e.id=eh.employee_id
          JOIN employee_types et ON et.id=eh.employee_type_id AND et.code=?
          JOIN employee_statuses es ON es.id=eh.employee_status_id AND es.allows_attendance=1
-        WHERE (SELECT COUNT(*) FROM employee_employment_histories active_history
+        WHERE (SELECT COUNT(*) FROM operational_employee_employment_histories active_history
                 WHERE active_history.employee_id=eh.employee_id
                   AND active_history.effective_from<=d.business_date
                   AND (active_history.effective_to IS NULL OR active_history.effective_to>=d.business_date))=1
      ), daily AS (
        SELECT eligible.*,
+              CASE WHEN eligible.employee_type='TRAINING' AND assistance.training_daily_rate IS NOT NULL THEN 1 ELSE
               (SELECT COUNT(*) FROM ${rateTable} rate
-                WHERE rate.employee_id=eligible.employee_id AND rate.status='ACTIVE' ${rateScope}) rate_matches,
+                WHERE rate.employee_id=eligible.employee_id AND rate.status='ACTIVE' ${rateScope}) END rate_matches,
+              CASE WHEN eligible.employee_type='TRAINING' AND assistance.training_daily_rate IS NOT NULL THEN assistance.training_daily_rate ELSE
               (SELECT MAX(rate.${rateAmount}) FROM ${rateTable} rate
-                WHERE rate.employee_id=eligible.employee_id AND rate.status='ACTIVE' ${rateScope}) rate_amount,
+                WHERE rate.employee_id=eligible.employee_id AND rate.status='ACTIVE' ${rateScope}) END rate_amount,
+              CASE WHEN eligible.employee_type='TRAINING' AND assistance.training_daily_rate IS NOT NULL THEN 'IDR' ELSE
               (SELECT MAX(rate.currency) FROM ${rateTable} rate
-                WHERE rate.employee_id=eligible.employee_id AND rate.status='ACTIVE' ${rateScope}) currency,
+                WHERE rate.employee_id=eligible.employee_id AND rate.status='ACTIVE' ${rateScope}) END currency,
               (SELECT COUNT(*) FROM employee_contracts contract
                 JOIN contract_types contract_type ON contract_type.id=contract.contract_type_id
                 WHERE contract.employee_id=eligible.employee_id
@@ -240,12 +243,12 @@ export async function previewTimeBasedPopulation(
               (SELECT MAX(attendance.calendar_reason_type) FROM attendance_records attendance
                 WHERE attendance.employee_id=eligible.employee_id AND attendance.site_id=eligible.site_id
                   AND attendance.business_date=eligible.business_date) calendar_reason_type,
-              (SELECT COUNT(*) FROM employee_shift_assignments assignment
+              (SELECT COUNT(*) FROM operational_employee_shift_assignments assignment
                 JOIN shifts shift_row ON shift_row.id=assignment.shift_id AND shift_row.site_id=eligible.site_id
                 WHERE assignment.employee_id=eligible.employee_id
                   AND assignment.effective_from<=eligible.business_date
                   AND (assignment.effective_to IS NULL OR assignment.effective_to>=eligible.business_date)) assignment_matches,
-              (SELECT COUNT(*) FROM employee_shift_assignments assignment
+              (SELECT COUNT(*) FROM operational_employee_shift_assignments assignment
                 JOIN shifts shift_row ON shift_row.id=assignment.shift_id AND shift_row.site_id=eligible.site_id
                 WHERE assignment.employee_id=eligible.employee_id
                   AND assignment.effective_from<=eligible.business_date
@@ -256,6 +259,7 @@ export async function previewTimeBasedPopulation(
                     '$'
                   )) shift_matches
          FROM eligible
+         LEFT JOIN employee_site_assistances assistance ON assistance.id=eligible.site_assistance_id
      ), population AS (
        SELECT DISTINCT employee_id,site_id FROM eligible
      ), period_schedule AS (
@@ -280,7 +284,7 @@ export async function previewTimeBasedPopulation(
                       AND (linked_event.id IS NULL OR linked_event.cancelled_at IS NULL)) THEN 0
                 ELSE COALESCE(JSON_CONTAINS((
                   SELECT assignment.work_days_json
-                    FROM employee_shift_assignments assignment
+                    FROM operational_employee_shift_assignments assignment
                     JOIN shifts shift_row ON shift_row.id=assignment.shift_id
                      AND shift_row.site_id=population.site_id
                    WHERE assignment.employee_id=population.employee_id
@@ -332,7 +336,7 @@ export async function previewTimeBasedPopulation(
               WHERE manual.payroll_period_id=? AND manual.employee_id=daily.employee_id AND manual.status='ACTIVE') manualComponentCount
        FROM daily
        JOIN schedule_totals ON schedule_totals.employee_id=daily.employee_id
-      GROUP BY employee_id,employee_uid,employee_number,full_name,employee_type
+      GROUP BY daily.employee_id,employee_uid,employee_number,full_name,employee_type
       ORDER BY full_name,employee_number`,
     [
       input.periodStart,

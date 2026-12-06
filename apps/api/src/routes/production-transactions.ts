@@ -1,3 +1,4 @@
+import { employeeEmploymentPoint, employeeJobsPoint } from '../lib/employee-operational-point.js'
 import { productionEligibleEmployeeType } from '../lib/production-foundation.js'
 import { correctionQcOptions, correctionQcSignature, publicCorrectionQc, resolveCorrectionQc } from '../lib/production-correction-qc.js'
 import { canViewProductionWages, canReviseProductionDate, assertProductionRevisionDate, redactProductionFinancials } from '../lib/production-access-policy.js'
@@ -185,8 +186,10 @@ async function employeeContext(
   const employee = employees[0]
   if (!employee) throw new ApiError(422, 'Barcode karyawan tidak dikenali.')
 
+  const historySource = employeeEmploymentPoint(Number(employee.id), date)
   const [histories] = await conn.query<RowDataPacket[]>(
-    `SELECT eh.id,eh.site_id siteId,eh.work_group_id workGroupId,
+    `WITH operational_employee_employment_histories AS ${historySource.sql}
+     SELECT eh.id,eh.site_id siteId,eh.work_group_id workGroupId,
             pms.production_section_id productionSectionId,pms.production_module_id productionModuleId,pm.uid productionModuleUid,
             es.allows_production allowsProduction,es.code employeeStatus,
             et.code employeeType,et.name employeeTypeName,et.payroll_basis payrollBasis,
@@ -194,7 +197,7 @@ async function employeeContext(
             wg.uid workGroupUid,wg.code workGroupCode,wg.name workGroupName,
             ps.uid productionSectionUid,ps.code productionSectionCode,
             ps.name productionSectionName
-       FROM employee_employment_histories eh
+       FROM operational_employee_employment_histories eh
        JOIN employee_statuses es ON es.id=eh.employee_status_id
        JOIN employee_types et ON et.id=eh.employee_type_id
        JOIN sites s ON s.id=eh.site_id
@@ -207,7 +210,7 @@ async function employeeContext(
         AND eh.effective_from<=?
         AND (eh.effective_to IS NULL OR eh.effective_to>=?)
       ${lock ? 'FOR UPDATE' : ''}`,
-    [employee.id, date, date]
+    [...historySource.values, employee.id, date, date]
   )
   if (histories.length !== 1) {
     throw new ApiError(
@@ -294,15 +297,17 @@ async function availableJobs(
   date: string,
   lock = false
 ) {
+  const jobSource = employeeJobsPoint(employeeId, date)
   const [rows] = await conn.query<RowDataPacket[]>(
-    `SELECT a.id assignmentId,a.is_primary isPrimary,
+    `WITH operational_employee_job_assignments AS ${jobSource.sql}
+     SELECT a.id assignmentId,a.is_primary isPrimary,
             j.id jobId,j.uid jobUid,j.code jobCode,j.name jobName,
             r.id rateId,r.uid rateUid,r.rate_amount rateAmount,r.currency,
             (SELECT COUNT(*) FROM production_job_rate_tiers tier
               WHERE tier.job_rate_id=r.id) tierCount,
             u.id unitId,u.uid unitUid,u.code unitCode,u.name unitName,
             u.decimal_precision decimalPrecision
-       FROM employee_job_assignments a
+       FROM operational_employee_job_assignments a
        JOIN production_jobs j ON j.id=a.production_job_id AND j.is_active=1
        LEFT JOIN production_job_rates r
          ON r.site_id=a.site_id AND r.production_job_id=a.production_job_id
@@ -315,7 +320,7 @@ async function availableJobs(
         AND (a.effective_to IS NULL OR a.effective_to>=?)
       ORDER BY a.is_primary DESC,j.name,r.effective_from DESC,r.id DESC
       ${lock ? 'FOR UPDATE' : ''}`,
-    [date, date, employeeId, siteId, date, date]
+    [...jobSource.values, date, date, employeeId, siteId, date, date]
   )
   if (!rows.length) {
     throw new ApiError(422, 'Karyawan belum memiliki penugasan pekerjaan aktif.')
@@ -424,9 +429,11 @@ async function historicalProposal(
   const unit = job.unit as { uid: string; code: string; name: string; decimalPrecision: number }
   const rate = job.rate as { uid: string; amount: string; currency: string }
   const quantity = normalizeQuantity(input.quantity, unit.decimalPrecision)
+  const jobSource = employeeJobsPoint(Number(employee.id), input.businessDate)
   const [targets] = await conn.query<RowDataPacket[]>(
-    `SELECT a.production_job_id jobId,r.id rateId,r.unit_id unitId
-       FROM employee_job_assignments a
+    `WITH operational_employee_job_assignments AS ${jobSource.sql}
+     SELECT a.production_job_id jobId,r.id rateId,r.unit_id unitId
+       FROM operational_employee_job_assignments a
        JOIN production_jobs j ON j.id=a.production_job_id AND j.uid=? AND j.is_active=1
        JOIN production_job_rates r ON r.site_id=a.site_id
         AND r.production_job_id=a.production_job_id AND r.status='ACTIVE'
@@ -435,7 +442,7 @@ async function historicalProposal(
       WHERE a.employee_id=? AND a.site_id=? AND a.status='ACTIVE'
         AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)
       ${lock ? 'FOR UPDATE' : ''}`,
-    [selectedJobUid,input.businessDate,input.businessDate,employee.id,site.id,input.businessDate,input.businessDate]
+    [...jobSource.values,selectedJobUid,input.businessDate,input.businessDate,employee.id,site.id,input.businessDate,input.businessDate]
   )
   if (targets.length !== 1) throw new ApiError(422, 'Penugasan atau tarif historis tidak lagi tunggal.')
   const snapshot=await dailyDeductionSnapshot(conn,{
@@ -547,7 +554,7 @@ async function validateProductionImportBaseRows(
       const [contexts] = await conn.query<RowDataPacket[]>(
         `SELECT e.uid,s.id siteId,s.code site
            FROM employees e
-           JOIN employee_employment_histories history
+           JOIN operational_employee_employment_histories history
              ON history.status='ACTIVE' AND history.employee_id=e.id
             AND history.effective_from<=?
             AND (history.effective_to IS NULL OR history.effective_to>=?)
@@ -683,6 +690,13 @@ async function validateProductionImportRowsBatch(
       )
     }
 
+    if (lock) {
+      await conn.query(
+        `SELECT employee.id FROM employees employee
+          JOIN tmp_production_import_rows input ON input.employee_number=employee.employee_number
+          ORDER BY employee.id FOR UPDATE`
+      )
+    }
     const lockClause = lock ? 'FOR UPDATE' : ''
     const [contextRows] = await conn.query<RowDataPacket[]>(
       `SELECT input.import_row_number rowNumber,
@@ -725,7 +739,7 @@ async function validateProductionImportRowsBatch(
          FROM tmp_production_import_rows input
          LEFT JOIN employees employee
            ON employee.employee_number=input.employee_number
-         LEFT JOIN employee_employment_histories history
+         LEFT JOIN operational_employee_employment_histories history
            ON history.status='ACTIVE' AND history.employee_id=employee.id
           AND history.effective_from<=input.business_date
           AND (history.effective_to IS NULL OR history.effective_to>=input.business_date)
@@ -752,11 +766,11 @@ async function validateProductionImportRowsBatch(
               unit.name unitName,unit.decimal_precision decimalPrecision
          FROM tmp_production_import_rows input
          JOIN employees employee ON employee.employee_number=input.employee_number
-         JOIN employee_employment_histories history
+         JOIN operational_employee_employment_histories history
            ON history.status='ACTIVE' AND history.employee_id=employee.id
           AND history.effective_from<=input.business_date
           AND (history.effective_to IS NULL OR history.effective_to>=input.business_date)
-         JOIN employee_job_assignments assignment
+         JOIN operational_employee_job_assignments assignment
            ON assignment.employee_id=employee.id
           AND assignment.site_id=history.site_id
           AND assignment.status='ACTIVE'
@@ -781,7 +795,7 @@ async function validateProductionImportRowsBatch(
               ) processingRun
          FROM tmp_production_import_rows input
          JOIN employees employee ON employee.employee_number=input.employee_number
-         JOIN employee_employment_histories history
+         JOIN operational_employee_employment_histories history
            ON history.status='ACTIVE' AND history.employee_id=employee.id
           AND history.effective_from<=input.business_date
           AND (history.effective_to IS NULL OR history.effective_to>=input.business_date)
@@ -803,7 +817,7 @@ async function validateProductionImportRowsBatch(
               transaction.production_section_id productionSectionId
          FROM tmp_production_import_rows input
          JOIN employees employee ON employee.employee_number=input.employee_number
-         JOIN employee_employment_histories history
+         JOIN operational_employee_employment_histories history
            ON history.status='ACTIVE' AND history.employee_id=employee.id
           AND history.effective_from<=input.business_date
           AND (history.effective_to IS NULL OR history.effective_to>=input.business_date)
@@ -820,11 +834,11 @@ async function validateProductionImportRowsBatch(
               policy.id policyId,policy.percentage
          FROM tmp_production_import_rows input
          JOIN employees employee ON employee.employee_number=input.employee_number
-         JOIN employee_employment_histories history
+         JOIN operational_employee_employment_histories history
            ON history.status='ACTIVE' AND history.employee_id=employee.id
           AND history.effective_from<=input.business_date
           AND (history.effective_to IS NULL OR history.effective_to>=input.business_date)
-         JOIN employee_job_assignments assignment
+         JOIN operational_employee_job_assignments assignment
            ON assignment.employee_id=employee.id AND assignment.site_id=history.site_id
           AND assignment.status='ACTIVE' AND assignment.is_primary=1
           AND assignment.effective_from<=input.business_date
@@ -1480,13 +1494,15 @@ async function dailyDeductionSnapshot(conn: SqlExecutor, key: DailyProductionKey
     [key.employeeId,key.siteId,key.jobId,key.businessDate,...excludedIds]
   )
   if (existing[0]) return storedDeduction(existing[0])
+  const historySource = employeeEmploymentPoint(key.employeeId, key.businessDate)
   const [histories] = await conn.query<RowDataPacket[]>(
-    `SELECT mapping.production_section_id sectionId
-       FROM employee_employment_histories history
+    `WITH operational_employee_employment_histories AS ${historySource.sql}
+     SELECT mapping.production_section_id sectionId
+       FROM operational_employee_employment_histories history
        LEFT JOIN production_module_sections mapping ON mapping.id=history.production_module_section_id
       WHERE history.status='ACTIVE' AND history.employee_id=? AND history.site_id=? AND history.effective_from<=?
         AND (history.effective_to IS NULL OR history.effective_to>=?) ${lock ? 'FOR UPDATE' : ''}`,
-    [key.employeeId,key.siteId,key.businessDate,key.businessDate]
+    [...historySource.values,key.employeeId,key.siteId,key.businessDate,key.businessDate]
   )
   if (histories.length !== 1) throw new ApiError(422,'Histori kerja pada tanggal setoran tidak tunggal.')
   const sectionId=histories[0].sectionId == null ? null : Number(histories[0].sectionId)
@@ -1822,8 +1838,10 @@ async function payrollDateLockContext(
   employeeId?: number
 ): Promise<PayrollLock> {
   const reasons: string[] = []
+  const historySource = employeeId ? employeeEmploymentPoint(employeeId, date) : undefined
   const [periods] = await conn.query<RowDataPacket[]>(
-    `SELECT pp.status,
+    `${historySource ? `WITH operational_employee_employment_histories AS ${historySource.sql}` : ''}
+     SELECT pp.status,
             EXISTS(
               SELECT 1 FROM payroll_runs pr
                WHERE pr.payroll_period_id=pp.id AND pr.status='PROCESSING'
@@ -1831,14 +1849,14 @@ async function payrollDateLockContext(
        FROM payroll_periods pp
       WHERE pp.site_id=? AND (pp.payroll_basis='PIECE_RATE'
         ${employeeId ? `OR (pp.payroll_basis='TIME_BASED' AND pp.employee_type_code='TRAINING'
-          AND EXISTS(SELECT 1 FROM employee_employment_histories history
+          AND EXISTS(SELECT 1 FROM operational_employee_employment_histories history
             JOIN employee_types type ON type.id=history.employee_type_id AND type.code='TRAINING'
             WHERE history.employee_id=? AND history.site_id=pp.site_id AND history.status='ACTIVE'
               AND history.effective_from<=? AND (history.effective_to IS NULL OR history.effective_to>=?)))` : ''})
         AND pp.period_start<=? AND pp.period_end>=?
         AND pp.status<>'CANCELLED'
       ${lock ? 'FOR UPDATE' : ''}`,
-    [siteId, ...(employeeId ? [employeeId, date, date] : []), date, date]
+    [...(historySource?.values ?? []), siteId, ...(employeeId ? [employeeId, date, date] : []), date, date]
   )
   if (periods.some((period) => Number(period.processingRun) === 1)) {
     reasons.push('Perhitungan Payroll untuk periode ini sedang berjalan.')
@@ -1994,9 +2012,11 @@ async function correctionProposal(
   }
   const rate = job.rate as { uid: string; amount: string; currency: string }
   const quantity = normalizeQuantity(inputQuantity, unit.decimalPrecision)
+  const jobSource = employeeJobsPoint(Number(transaction.employee_id), String(transaction.businessDateKey))
   const [targets] = await conn.query<RowDataPacket[]>(
-    `SELECT j.id jobId,r.id rateId,u.id unitId
-       FROM employee_job_assignments a
+    `WITH operational_employee_job_assignments AS ${jobSource.sql}
+     SELECT j.id jobId,r.id rateId,u.id unitId
+       FROM operational_employee_job_assignments a
        JOIN production_jobs j ON j.id=a.production_job_id AND j.uid=?
        JOIN production_job_rates r
          ON r.site_id=a.site_id AND r.production_job_id=a.production_job_id
@@ -2009,6 +2029,7 @@ async function correctionProposal(
         AND (a.effective_to IS NULL OR a.effective_to>=?)
       ${lock ? 'FOR UPDATE' : ''}`,
     [
+      ...jobSource.values,
       jobUid,
       transaction.businessDateKey,
       transaction.businessDateKey,
@@ -2499,7 +2520,7 @@ async function buildProductionBatchPlan(
     for (const site of sites) {
       const [employees] = await conn.query<RowDataPacket[]>(
         `SELECT e.id,e.uid FROM employees e WHERE EXISTS(
-          SELECT 1 FROM employee_employment_histories eh WHERE eh.employee_id=e.id AND eh.site_id=?
+          SELECT 1 FROM operational_employee_employment_histories eh WHERE eh.employee_id=e.id AND eh.site_id=?
           AND eh.status='ACTIVE' AND eh.effective_from<=? AND (eh.effective_to IS NULL OR eh.effective_to>=?))
           ORDER BY e.id LIMIT 2001 ${lock ? 'FOR UPDATE' : ''}`,
         [site.id, date, date]
@@ -3429,17 +3450,19 @@ productionTransactionsRouter.post(
         true
       )
 
+      const jobSource = employeeJobsPoint(Number(employee.id), String(time.businessDate))
       const [assignments] = await conn.query<RowDataPacket[]>(
-        `SELECT a.id assignmentId,a.is_primary isPrimary,j.is_active isJobActive,
+        `WITH operational_employee_job_assignments AS ${jobSource.sql}
+         SELECT a.id assignmentId,a.is_primary isPrimary,j.is_active isJobActive,
                 j.id jobId,j.uid jobUid,j.code jobCode,j.name jobName
-           FROM employee_job_assignments a
+           FROM operational_employee_job_assignments a
            JOIN production_jobs j ON j.id=a.production_job_id
           WHERE a.employee_id=? AND a.site_id=?
             AND a.status='ACTIVE'
             AND a.effective_from<=?
             AND (a.effective_to IS NULL OR a.effective_to>=?)
           FOR UPDATE`,
-        [employee.id, device.siteId, time.businessDate, time.businessDate]
+        [...jobSource.values, employee.id, device.siteId, time.businessDate, time.businessDate]
       )
       const activeAssignments = assignments.filter(
         (row) => Number(row.isJobActive) === 1
@@ -3883,7 +3906,7 @@ productionTransactionsRouter.get(
       const [counts] = await pool.query<RowDataPacket[]>(
         `SELECT COUNT(DISTINCT employee.id) total
            FROM employees employee
-           JOIN employee_employment_histories history
+           JOIN operational_employee_employment_histories history
              ON history.status='ACTIVE' AND history.employee_id=employee.id
             AND history.effective_from<=?
             AND (history.effective_to IS NULL OR history.effective_to>=?)
@@ -3901,7 +3924,7 @@ productionTransactionsRouter.get(
         `SELECT DISTINCT employee.employee_number employeeNumber,
                          employee.full_name employeeName
            FROM employees employee
-           JOIN employee_employment_histories history
+           JOIN operational_employee_employment_histories history
              ON history.status='ACTIVE' AND history.employee_id=employee.id
             AND history.effective_from<=?
             AND (history.effective_to IS NULL OR history.effective_to>=?)
@@ -4939,7 +4962,7 @@ productionTransactionsRouter.get(
         // Historical placement, not the employee's current module. EXISTS
         // avoids duplicating transaction totals when joining employment data.
         where.push(`EXISTS (
-          SELECT 1 FROM employee_employment_histories module_history
+          SELECT 1 FROM operational_employee_employment_histories module_history
           LEFT JOIN production_module_sections module_mapping ON module_mapping.id=module_history.production_module_section_id
           LEFT JOIN production_modules module ON module.id=module_mapping.production_module_id
           JOIN employee_types historical_type ON historical_type.id=module_history.employee_type_id
@@ -4950,7 +4973,7 @@ productionTransactionsRouter.get(
 
             ${employeeTypes.length ? `AND historical_type.code IN (${employeeTypes.map(() => '?').join(',')})` : ''}
             AND NOT EXISTS (
-              SELECT 1 FROM employee_employment_histories conflicting_history
+              SELECT 1 FROM operational_employee_employment_histories conflicting_history
               WHERE conflicting_history.employee_id=module_history.employee_id AND conflicting_history.id<>module_history.id
                 AND conflicting_history.effective_from<=pt.business_date
                 AND (conflicting_history.effective_to IS NULL OR conflicting_history.effective_to>=pt.business_date)

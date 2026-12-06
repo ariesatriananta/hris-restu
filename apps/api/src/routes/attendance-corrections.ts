@@ -612,7 +612,7 @@ attendanceCorrectionsRouter.get(
       const from = `FROM attendance_records ar
         JOIN employees e ON e.id=ar.employee_id
         JOIN sites s ON s.id=ar.site_id
-        JOIN employee_employment_histories eh
+        JOIN operational_employee_employment_histories eh
           ON eh.employee_id=ar.employee_id AND eh.site_id=ar.site_id
          AND eh.effective_from<=ar.business_date
          AND (eh.effective_to IS NULL OR eh.effective_to>=ar.business_date)
@@ -784,7 +784,7 @@ attendanceCorrectionsRouter.get(
         JOIN attendance_records ar ON ar.id=ac.attendance_record_id
         JOIN employees e ON e.id=ar.employee_id
         JOIN sites s ON s.id=ar.site_id
-        JOIN employee_employment_histories eh
+        JOIN operational_employee_employment_histories eh
           ON eh.employee_id=ar.employee_id AND eh.site_id=ar.site_id
          AND eh.effective_from<=ar.business_date
          AND (eh.effective_to IS NULL OR eh.effective_to>=ar.business_date)
@@ -863,7 +863,7 @@ attendanceCorrectionsRouter.get(
            JOIN attendance_records ar ON ar.id=ac.attendance_record_id
            JOIN employees e ON e.id=ar.employee_id
            JOIN sites s ON s.id=ar.site_id
-           JOIN employee_employment_histories eh
+           JOIN operational_employee_employment_histories eh
              ON eh.employee_id=ar.employee_id AND eh.site_id=ar.site_id
             AND eh.effective_from<=ar.business_date
             AND (eh.effective_to IS NULL OR eh.effective_to>=ar.business_date)

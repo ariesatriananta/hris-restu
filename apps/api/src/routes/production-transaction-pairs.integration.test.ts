@@ -40,6 +40,8 @@ describe('Klaten atomic Linting/Batil pairs',()=>{
     Object.values(mocks).forEach(mock=>mock.mockReset());site='KLATEN';partnerEligible=true;paired=false;existing=false;records={21:record(21),22:record(22)}
     mocks.query.mockImplementation(async (sql:unknown,values:unknown[]=[])=>{
       const q=String(sql)
+      if(q.startsWith('WITH operational_employee_employment_histories AS'))values=values.slice(5)
+      if(q.startsWith('WITH operational_employee_job_assignments AS'))values=values.slice(8)
       if(q.includes('production_transaction_pairs pair')) {
         if(!paired)return [[]]
         if(q.includes('SELECT peer.*')) return [[records[Number(values[0])===21?22:21]]]
@@ -174,7 +176,7 @@ describe('Klaten atomic Linting/Batil pairs',()=>{
     mocks.query.mockImplementation(async(sql,values=[])=>{
       const q=String(sql)
       if(variant==='partner-attendance'&&q.includes('FROM attendance_records ar')&&values[0]===12)return [[]]
-      if(variant==='partner-site'&&q.includes('employee_employment_histories')&&values[0]===12)return [[{siteId:2,site:'SEMARANG',allowsProduction:1,payrollBasis:'PIECE_RATE'}]]
+      if(variant==='partner-site'&&q.includes('employee_employment_histories')&&values.at(-3)===12)return [[{siteId:2,site:'SEMARANG',allowsProduction:1,payrollBasis:'PIECE_RATE'}]]
       if(variant==='partner-rate-overlap'&&q.includes('SELECT job.id jobId'))return [[{rateId:1},{rateId:2}]]
       if(variant==='payroll-period'&&q.includes('FROM payroll_periods pp'))return [[{id:1,status:'CLOSED'}]]
       return original(sql,values)

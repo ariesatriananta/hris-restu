@@ -108,13 +108,13 @@ attendanceInsightsRouter.get(
                     SUM(validAssignmentCount>1) ambiguousAssignmentCount
                FROM (
                  SELECT e.id,
-                   (SELECT COUNT(*) FROM employee_shift_assignments esa
+                   (SELECT COUNT(*) FROM operational_employee_shift_assignments esa
                      JOIN shifts sh ON sh.id=esa.shift_id
                     WHERE esa.employee_id=e.id AND esa.effective_from<=?
                       AND (esa.effective_to IS NULL OR esa.effective_to>=?)
                       AND sh.site_id=h.site_id
                       AND JSON_LENGTH(esa.work_days_json)>0) validAssignmentCount
-                 FROM employee_employment_histories h
+                 FROM operational_employee_employment_histories h
                  JOIN employees e ON e.id=h.employee_id
                  JOIN employee_statuses es ON es.id=h.employee_status_id
                 WHERE h.site_id=? AND h.effective_from<=?

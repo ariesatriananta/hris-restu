@@ -1,3 +1,4 @@
+import { assertNoSiteAssistance } from '../lib/employee-site-assistance.js'
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import type { RowDataPacket } from 'mysql2'
@@ -141,6 +142,7 @@ async function assignmentCorrectionProposal(
   )
   const current = rows[0]
   if (!current) throw new ApiError(404, 'Penugasan tidak ditemukan.')
+  if (lock) await assertNoSiteAssistance(connection, Number(current.employeeId), input.effectiveFrom, input.effectiveTo)
   if (current.status !== 'ACTIVE') throw new ApiError(409, 'Penugasan yang dibatalkan tidak dapat dikoreksi.')
   const [jobs] = await connection.query<RowDataPacket[]>(
     'SELECT id,uid,code,name FROM production_jobs WHERE uid=? AND is_active=1',
@@ -1503,7 +1505,7 @@ productionFoundationRouter.get(
         'es.allows_production=1',
         "et.code IN ('BORONGAN','TRAINING')",
         `(SELECT COUNT(*)
-            FROM employee_employment_histories active_history
+            FROM operational_employee_employment_histories active_history
            WHERE active_history.employee_id=eh.employee_id
              AND active_history.effective_from<=?
              AND (active_history.effective_to IS NULL OR active_history.effective_to>=?))=1`,
@@ -1567,7 +1569,7 @@ productionFoundationRouter.get(
           MAX(CASE WHEN a.is_primary=1 THEN j.uid END) primaryJobUid,
           MAX(CASE WHEN a.is_primary=1 THEN j.code END) primaryJobCode,
           MAX(CASE WHEN a.is_primary=1 THEN j.name END) primaryJobName
-        FROM employee_employment_histories eh
+        FROM operational_employee_employment_histories eh
         JOIN employees e ON e.id=eh.employee_id
         JOIN employee_statuses es ON es.id=eh.employee_status_id
         JOIN employee_types et ON et.id=eh.employee_type_id
@@ -1575,7 +1577,7 @@ productionFoundationRouter.get(
         LEFT JOIN production_module_sections pms
           ON pms.id=eh.production_module_section_id
         LEFT JOIN production_sections ps ON ps.id=pms.production_section_id
-        LEFT JOIN employee_job_assignments a
+        LEFT JOIN operational_employee_job_assignments a
           ON a.employee_id=eh.employee_id AND a.site_id=eh.site_id
          AND a.status='ACTIVE'
          AND a.effective_from<=?
@@ -1612,7 +1614,7 @@ productionFoundationRouter.get(
         `SELECT et.code employeeType,s.code site,
                 ps.uid productionSectionUid,ps.code productionSectionCode,
                 ps.name productionSectionName
-           FROM employee_employment_histories eh
+           FROM operational_employee_employment_histories eh
            JOIN employee_statuses es ON es.id=eh.employee_status_id
            JOIN employee_types et ON et.id=eh.employee_type_id
            JOIN sites s ON s.id=eh.site_id
@@ -1713,7 +1715,7 @@ productionFoundationRouter.get(
       if (query) values.push(`%${query}%`, `%${query}%`)
       const moduleScope = productionModuleScope(auth, 'pms.production_module_id')
       if (isQc(auth)) values.push(...moduleScope.params)
-      const from = `FROM employee_employment_histories eh
+      const from = `FROM operational_employee_employment_histories eh
         JOIN employees e ON e.id=eh.employee_id
         JOIN sites s ON s.id=eh.site_id
         JOIN employee_statuses es ON es.id=eh.employee_status_id AND es.allows_production=1
@@ -1721,7 +1723,7 @@ productionFoundationRouter.get(
         LEFT JOIN production_module_sections pms ON pms.id=eh.production_module_section_id
         LEFT JOIN production_sections ps ON ps.id=pms.production_section_id
        WHERE s.code=? ${isQc(auth) ? "AND eh.status='ACTIVE'" : ''} AND eh.effective_from<=? AND (eh.effective_to IS NULL OR eh.effective_to>=?)
-         AND (SELECT COUNT(*) FROM employee_employment_histories active_history
+         AND (SELECT COUNT(*) FROM operational_employee_employment_histories active_history
                WHERE active_history.employee_id=e.id ${isQc(auth) ? "AND active_history.status='ACTIVE'" : ''} AND active_history.effective_from<=?
                  AND (active_history.effective_to IS NULL OR active_history.effective_to>=?))=1 ${search} ${isQc(auth) ? `AND ${moduleScope.clause}` : ''}`
       const [counts] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) total ${from}`, values)
@@ -1729,10 +1731,10 @@ productionFoundationRouter.get(
         `SELECT e.id employeeId,e.uid,e.employee_number employeeNumber,e.full_name fullName,s.code site,
                 et.code employeeType,ps.uid productionSectionUid,ps.code productionSectionCode,
                 ps.name productionSectionName,
-                (SELECT COUNT(*) FROM employee_job_assignments a
+                (SELECT COUNT(*) FROM operational_employee_job_assignments a
                   WHERE a.employee_id=e.id AND a.site_id=eh.site_id AND a.status='ACTIVE'
                     AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)) assignmentCount,
-                EXISTS(SELECT 1 FROM employee_job_assignments a
+                EXISTS(SELECT 1 FROM operational_employee_job_assignments a
                   WHERE a.employee_id=e.id AND a.site_id=eh.site_id AND a.status='ACTIVE'
                     AND a.is_primary=1 AND a.effective_from<=? AND (a.effective_to IS NULL OR a.effective_to>=?)) hasPrimary
            ${from} ORDER BY e.full_name,e.employee_number LIMIT ? OFFSET ?`,
@@ -1756,7 +1758,7 @@ productionFoundationRouter.get(
                   a.is_primary=1 isPrimary,u.uid unitUid,u.code unitCode,u.name unitName,
                   u.decimal_precision decimalPrecision,r.uid rateUid,
                   CAST(r.rate_amount AS CHAR) rateAmount,r.currency
-             FROM employee_job_assignments a
+             FROM operational_employee_job_assignments a
              JOIN sites s ON s.id=a.site_id AND s.code=?
              JOIN production_jobs j ON j.id=a.production_job_id AND j.is_active=1
              JOIN work_units u ON u.id=j.default_unit_id AND u.is_active=1
@@ -2043,6 +2045,7 @@ productionFoundationRouter.post(
       for (const item of items) {
         const employee = employeesByUid.get(item.employeeUid)!
         const employeeId = Number(employee.employeeId)
+        await assertNoSiteAssistance(connection, employeeId, item.effectiveFrom, null)
         const contractStarts =
           contractStartsByEmployee.get(employeeId) ?? []
         if (contractStarts.length !== 1) {
@@ -2269,6 +2272,7 @@ productionFoundationRouter.post(
       )
       const ref = refs[0]
       if (!ref) throw new ApiError(422, 'Karyawan, pekerjaan, atau site tidak valid.')
+      await assertNoSiteAssistance(connection, Number(ref.employeeId), input.effectiveFrom, input.effectiveTo)
       const [histories] = await connection.query<RowDataPacket[]>(
         `SELECT eh.id
            FROM employee_employment_histories eh
@@ -2391,6 +2395,7 @@ productionFoundationRouter.post(
       )
       const assignment = rows[0]
       if (!assignment) throw new ApiError(404, 'Penugasan tidak ditemukan.')
+      await assertNoSiteAssistance(connection, Number(assignment.employeeId), String(assignment.effectiveFrom), assignment.effectiveTo)
       enforceSite(auth, assignment.site)
       if (assignment.status !== 'ACTIVE') {
         throw new ApiError(409, 'Penugasan yang dibatalkan tidak dapat ditutup.')
@@ -2494,6 +2499,7 @@ productionFoundationRouter.post(
       )
       const assignment = rows[0]
       if (!assignment) throw new ApiError(404, 'Penugasan tidak ditemukan.')
+      await assertNoSiteAssistance(connection, Number(assignment.employeeId), String(assignment.effectiveFrom), assignment.effectiveTo)
       enforceSite(auth, String(assignment.site))
 
       const [dependencies] = await connection.query<RowDataPacket[]>(

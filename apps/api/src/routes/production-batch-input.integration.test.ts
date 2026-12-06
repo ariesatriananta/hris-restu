@@ -76,6 +76,8 @@ let candidates = [employee(1), employee(2)],
 let trainingPair = false
 let stored: Array<{ id: number; notes: string }> = []
 function query(sql: string, params: unknown[] = []): Promise<unknown> {
+  if (sql.startsWith('WITH operational_employee_employment_histories AS')) params = params.slice(5)
+  if (sql.startsWith('WITH operational_employee_job_assignments AS')) params = params.slice(8)
   const rows = () => {
     if (sql.includes('GET_LOCK')) return [{ acquired: acquired ? 1 : 0 }]
     if (sql.includes('RELEASE_LOCK')) return [{ released: 1 }]

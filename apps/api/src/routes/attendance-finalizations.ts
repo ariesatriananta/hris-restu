@@ -104,10 +104,10 @@ async function findLastFullyDueDate(input: {
               MAX(LEAST(?,COALESCE(h.effective_to,?),COALESCE(esa.effective_to,?))),
               '%Y-%m-%d'
             ) latestDate
-       FROM employee_employment_histories h
+       FROM operational_employee_employment_histories h
        JOIN employee_statuses es
          ON es.id=h.employee_status_id AND es.allows_attendance=1
-       JOIN employee_shift_assignments esa
+       JOIN operational_employee_shift_assignments esa
          ON esa.employee_id=h.employee_id
         AND esa.effective_from<=COALESCE(h.effective_to,?)
         AND (esa.effective_to IS NULL OR esa.effective_to>=h.effective_from)

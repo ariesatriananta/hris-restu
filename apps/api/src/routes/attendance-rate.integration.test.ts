@@ -77,7 +77,7 @@ function fixtures(sql: string) {
     return [
       { id: 20, siteId: 3, uid: 'module-public', code: 'A', name: 'Modul A' },
     ]
-  if (sql.includes('FROM employee_employment_histories h'))
+  if (sql.includes('FROM operational_employee_employment_histories h'))
     return [
       {
         id: 30,
@@ -92,7 +92,7 @@ function fixtures(sql: string) {
         moduleSiteId: 3,
       },
     ]
-  if (sql.includes('FROM employee_job_assignments a'))
+  if (sql.includes('FROM operational_employee_job_assignments a'))
     return [
       {
         id: 50,
@@ -250,12 +250,12 @@ describe('Attendance Rate access and source contract', () => {
     )
     expect(calls).toHaveLength(10)
     const employmentSql = calls.find(([sql]) =>
-      sql.includes('FROM employee_employment_histories h')
+      sql.includes('FROM operational_employee_employment_histories h')
     )![0]
     expect(employmentSql).not.toContain('h.site_id=?')
     expect(employmentSql).not.toContain('current_')
     const assignmentSql = calls.find(([sql]) =>
-      sql.includes('FROM employee_job_assignments a')
+      sql.includes('FROM operational_employee_job_assignments a')
     )![0]
     expect(assignmentSql).not.toContain('a.site_id=?')
     const productionCall = calls.find(([sql]) =>

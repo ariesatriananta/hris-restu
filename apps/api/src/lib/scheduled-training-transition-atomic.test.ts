@@ -30,6 +30,8 @@ describe('atomic scheduled Training to Borongan activation',()=>{
       return [{affectedRows:1}]
     })
     mocks.query.mockImplementation(async(sql:string)=>{
+      if (sql === 'SELECT id FROM employees WHERE id=? FOR UPDATE') return [[{ id: 1 }]]
+      if (sql.includes('SELECT uid FROM employee_site_assistances')) return [[]]
       if(sql.includes('SELECT c.*'))return [[{...contract}]]
       if(sql.includes('SELECT c.id,c.uid,c.employee_id,c.contract_number,c.status')){
         const selected={...contract,employee_uid:'employee-demo',contract_number:'PKWT-DEMO'}

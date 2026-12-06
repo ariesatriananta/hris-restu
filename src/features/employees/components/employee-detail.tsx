@@ -66,6 +66,7 @@ import { EmployeeIdCard } from './id-card'
 import { MutationDeleteDialog } from './mutation-delete-dialog'
 import { MutationDetailDrawer } from './mutation-detail-drawer'
 import { MutationDialog } from './mutation-dialog'
+import { SiteAssistanceHistory } from './site-assistance-history'
 
 export function EmployeeDetail({
   employeeUid,
@@ -144,6 +145,11 @@ export function EmployeeDetail({
               <div className='flex flex-wrap items-center gap-2'>
                 <h1 className='text-2xl font-bold'>{data.fullName}</h1>
                 <EmployeeStatusBadge status={data.employeeStatus} />
+                {data.assistance && (
+                  <Badge variant='outline'>
+                    Perbantuan {data.assistance.hostSite}
+                  </Badge>
+                )}
               </div>
               <p className='text-muted-foreground'>
                 {data.employeeNumber} · {data.barcode} · Site {data.site}
@@ -264,6 +270,7 @@ export function EmployeeDetail({
             canViewShiftAssignments={canViewShiftAssignments}
             canViewProductionAssignments={canViewProductionAssignments}
           />
+          <SiteAssistanceHistory employee={data} />
         </TabsContent>
         <TabsContent value='pribadi'>
           <div className='space-y-6'>

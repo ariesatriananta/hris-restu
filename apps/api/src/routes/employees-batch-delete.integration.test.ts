@@ -81,6 +81,7 @@ const employee = {
 
 const emptyMetrics = {
   employmentHistories: 1,
+  siteAssistances: 0,
   scheduledMutations: 0,
   contracts: 0,
   contractLifecycleEvents: 0,
@@ -162,6 +163,7 @@ let lifecycleAvailable = true
 let coverageChanged = false
 let writeFailure = false
 function query(sql: string, params: unknown[] = []) {
+  if (sql.startsWith('SELECT id FROM employee_site_assistances WHERE employee_id=? LIMIT 1')) return [[]]
   if (sql.startsWith('SELECT id FROM sites WHERE id IN')) return [[]]
   if (sql.includes('GET_LOCK'))
     return [[{ acquired: lifecycleAvailable ? 1 : 0 }]]

@@ -116,13 +116,13 @@ export async function snapshotTransactionModules(
   // Missing/overlapping historical placement stays NULL and is invisible to QC.
   await conn.execute(
     `UPDATE production_transactions tx
-    JOIN employee_employment_histories module_history ON module_history.employee_id=tx.employee_id
+    JOIN operational_employee_employment_histories module_history ON module_history.employee_id=tx.employee_id
       AND module_history.site_id=tx.site_id AND module_history.status='ACTIVE' AND module_history.effective_from<=tx.business_date
       AND (module_history.effective_to IS NULL OR module_history.effective_to>=tx.business_date)
     JOIN production_module_sections module_mapping ON module_mapping.id=module_history.production_module_section_id
     JOIN production_modules module ON module.id=module_mapping.production_module_id AND module.site_id=tx.site_id
     SET tx.production_module_id=module.id WHERE tx.id IN (${ids.map(() => '?').join(',')}) AND tx.production_module_id IS NULL AND NOT EXISTS (
-      SELECT 1 FROM employee_employment_histories conflict WHERE conflict.employee_id=tx.employee_id
+      SELECT 1 FROM operational_employee_employment_histories conflict WHERE conflict.employee_id=tx.employee_id
         AND conflict.id<>module_history.id AND conflict.site_id=tx.site_id AND conflict.status='ACTIVE' AND conflict.effective_from<=tx.business_date
         AND (conflict.effective_to IS NULL OR conflict.effective_to>=tx.business_date))`,
     ids

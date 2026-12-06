@@ -44,6 +44,11 @@ export function createEmployeeColumns(
               Pocokan
             </Badge>
           )}
+          {row.original.assistance && (
+            <Badge variant='outline' className='ms-2'>
+              Perbantuan {row.original.assistance.hostSite}
+            </Badge>
+          )}
           <p className='text-[11px] leading-3 text-muted-foreground'>
             {row.original.employeeNumber} · {row.original.barcode}
           </p>

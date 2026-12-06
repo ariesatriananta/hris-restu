@@ -157,15 +157,15 @@ export async function attendanceInputPreview(
   const [candidateRows] = await executor.query<InputCandidateRow[]>(
     `SELECT eh.employee_id employeeId,site.id siteId,site.code site,
             site.name siteName,site.is_active siteActive,
-            (SELECT COUNT(*) FROM employee_employment_histories current_history
+            (SELECT COUNT(*) FROM operational_employee_employment_histories current_history
               WHERE current_history.employee_id=eh.employee_id
                 AND current_history.effective_from<=?
                 AND (current_history.effective_to IS NULL OR current_history.effective_to>=?)) employmentCount,
-            (SELECT COUNT(*) FROM employee_shift_assignments assignment
+            (SELECT COUNT(*) FROM operational_employee_shift_assignments assignment
               WHERE assignment.employee_id=eh.employee_id
                 AND assignment.effective_from<=?
                 AND (assignment.effective_to IS NULL OR assignment.effective_to>=?)) assignmentCount,
-            (SELECT COUNT(*) FROM employee_shift_assignments assignment
+            (SELECT COUNT(*) FROM operational_employee_shift_assignments assignment
                JOIN shifts shift ON shift.id=assignment.shift_id
               WHERE assignment.employee_id=eh.employee_id
                 AND assignment.effective_from<=?
@@ -175,7 +175,7 @@ export async function attendanceInputPreview(
             (SELECT MIN(device.id) FROM scan_devices device
               WHERE device.site_id=eh.site_id AND device.is_active=1
                 AND device.activated_at IS NOT NULL) deviceId
-       FROM employee_employment_histories eh
+       FROM operational_employee_employment_histories eh
        JOIN employee_types history_type ON history_type.id=eh.employee_type_id
         AND history_type.code IN ('BORONGAN','HARIAN','BULANAN','TRAINING')
        JOIN employee_statuses status
@@ -417,12 +417,12 @@ async function createInputTemporaryTables(
     `CREATE TEMPORARY TABLE tmp_attendance_batch_employees AS
      SELECT employee.id employee_id,employee.uid employee_uid,
             employee.employee_number,history.site_id,
-            assignment.id shift_assignment_id,assignment.work_days_json,
+            assignment.source_assignment_id shift_assignment_id,assignment.work_days_json,
             shift.id shift_id,shift.start_time,shift.end_time,
             shift.crosses_midnight,shift.late_tolerance_minutes,
             shift.early_leave_tolerance_minutes
        FROM employees employee
-       JOIN employee_employment_histories history
+       JOIN operational_employee_employment_histories history
          ON history.employee_id=employee.id
         AND history.effective_from<=?
         AND (history.effective_to IS NULL OR history.effective_to>=?)
@@ -431,7 +431,7 @@ async function createInputTemporaryTables(
        JOIN employee_statuses status
          ON status.id=history.employee_status_id AND status.allows_attendance=1
        JOIN sites site ON site.id=history.site_id AND site.is_active=1
-       JOIN employee_shift_assignments assignment
+       JOIN operational_employee_shift_assignments assignment
          ON assignment.employee_id=employee.id
         AND assignment.effective_from<=?
         AND (assignment.effective_to IS NULL OR assignment.effective_to>=?)
@@ -999,7 +999,7 @@ attendanceBatchToolsRouter.get(
       const [counts] = await pool.query<RowDataPacket[]>(
         `SELECT COUNT(DISTINCT employee.id) total
            FROM employees employee
-           JOIN employee_employment_histories history
+           JOIN operational_employee_employment_histories history
              ON history.employee_id=employee.id
             AND history.effective_from<=?
             AND (history.effective_to IS NULL OR history.effective_to>=?)
@@ -1015,7 +1015,7 @@ attendanceBatchToolsRouter.get(
         `SELECT DISTINCT employee.employee_number employeeNumber,
                          employee.full_name employeeName
            FROM employees employee
-           JOIN employee_employment_histories history
+           JOIN operational_employee_employment_histories history
              ON history.employee_id=employee.id
             AND history.effective_from<=?
             AND (history.effective_to IS NULL OR history.effective_to>=?)
@@ -1412,6 +1412,16 @@ attendanceBatchToolsRouter.post(
       await conn.query(
         `SELECT site.id FROM sites site
           WHERE site.is_active=1${siteSql('site', input.site)} FOR UPDATE`
+      )
+      // Physical parent rows serialize batch writes with temporary assignments.
+      await conn.query(
+        `SELECT employee.id FROM employees employee WHERE EXISTS(
+          SELECT 1 FROM operational_employee_employment_histories history
+          JOIN sites site ON site.id=history.site_id
+          WHERE history.employee_id=employee.id AND history.effective_from<=?
+            AND (history.effective_to IS NULL OR history.effective_to>=?)${siteSql('site', input.site)})
+          ORDER BY employee.id FOR UPDATE`,
+        [input.dateTo, input.dateFrom]
       )
       const preview = await attendanceInputRangePreview(
         conn,

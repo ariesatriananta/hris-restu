@@ -119,6 +119,7 @@ describe('contract lifecycle latest excludes cancelled history', () => {
       CREATE TABLE employee_contracts(id INTEGER PRIMARY KEY,uid TEXT,employee_id INTEGER,contract_type_id INTEGER,contract_number TEXT,sequence_number INTEGER,start_date TEXT,end_date TEXT,signed_date TEXT,status TEXT,terminated_at TEXT,termination_reason TEXT,position_name_snapshot TEXT,site_name_snapshot TEXT,salary_or_rate_notes TEXT,notes TEXT,issued_file_id INTEGER);
       CREATE TABLE scheduled_employee_status_changes(id INTEGER PRIMARY KEY,uid TEXT,employee_id INTEGER,contract_id INTEGER,action TEXT,effective_date TEXT,reason TEXT,status TEXT,created_by INTEGER,updated_by INTEGER);
       CREATE TABLE scheduled_employee_mutations(id INTEGER,employee_id INTEGER,status TEXT);
+      CREATE TABLE employee_site_assistances(uid TEXT,employee_id INTEGER,status TEXT,effective_from TEXT,effective_to TEXT);
       INSERT INTO employee_types VALUES(1,'BORONGAN');
       INSERT INTO employee_statuses VALUES(1,'ACTIVE');
       INSERT INTO sites VALUES(1,'JEPARA');

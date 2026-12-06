@@ -1781,8 +1781,12 @@ function CancelPeriodDialog({
   const submit = async () => {
     if (!uid || reason.trim().length < 5) return
     try {
-      await mutation.mutateAsync({ uid, reason: reason.trim() })
-      toast.success('Periode Payroll dibatalkan.')
+      const result = await mutation.mutateAsync({ uid, reason: reason.trim() })
+      toast.success(
+        result?.homeRequiresRecalculation
+          ? 'Periode dibatalkan. Hitung ulang payroll asal terkait BPJS.'
+          : 'Periode Payroll dibatalkan.'
+      )
       close(false)
       onCancelled()
     } catch (error) {
@@ -1864,12 +1868,16 @@ function ResetPeriodDialog({
   const submit = async () => {
     if (!uid || !valid) return
     try {
-      await mutation.mutateAsync({
+      const result = await mutation.mutateAsync({
         uid,
         confirmation: confirmation.trim(),
         reason: reason.trim(),
       })
-      toast.success('Periode Payroll berhasil di-reset dan dapat dibuat ulang.')
+      toast.success(
+        result?.homeRequiresRecalculation
+          ? 'Payroll di-reset. Hitung ulang payroll asal terkait BPJS.'
+          : 'Periode Payroll berhasil di-reset dan dapat dibuat ulang.'
+      )
       close(false)
       onReset()
     } catch (error) {

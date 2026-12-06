@@ -126,6 +126,7 @@ describe('Employee list production filters', () => {
       mocks.query.mockResolvedValueOnce([[{ total: 3 }]])
         .mockResolvedValueOnce([[{ uid: 'employee-a' },{ uid: 'employee-b' },{ uid: 'employee-c' }]])
         .mockImplementationOnce(async (sql: string, params: string[]) => [db.prepare(sql).all(...params)])
+        .mockResolvedValueOnce([[]])
       const response = await request('employeeStatus=ACTIVE')
       expect(response.status).toBe(200)
       const result = await response.json() as { items: { uid: string; contractSummary?: { contractNumber: string; contractType: string; startDate: string; endDate: string } }[]; total: number }
@@ -133,7 +134,9 @@ describe('Employee list production filters', () => {
       expect(result.items[0].contractSummary).toMatchObject({ contractNumber: 'ACTIVE-CONTRACT',contractType: 'PKWT',startDate: '2020-01-01',endDate: '2099-12-31' })
       expect(result.items[1].contractSummary?.contractNumber).toBe('EXPIRED-CONTRACT')
       expect(result.items[2]).not.toHaveProperty('contractSummary')
-      expect(mocks.query).toHaveBeenCalledTimes(3)
+      expect(mocks.query).toHaveBeenCalledTimes(4)
+      expect(mocks.query.mock.calls[3][0]).toContain('FROM employee_site_assistances a')
+      expect(mocks.query.mock.calls[3][1].slice(2)).toEqual(['employee-a','employee-b','employee-c'])
       expect(mocks.query.mock.calls[2][1].slice(2)).toEqual(['employee-a','employee-b','employee-c'])
     } finally { db.close() }
   })

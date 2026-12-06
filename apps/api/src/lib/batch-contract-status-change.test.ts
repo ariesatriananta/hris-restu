@@ -18,11 +18,13 @@ describe('batch Resign / PHK real lifecycle with transactional connection', () =
   let savepoint: string[]
   let blocked: number | undefined
   let newerContract: boolean
+  let assistanceBlocked: boolean
   beforeEach(() => {
     vi.resetAllMocks()
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-05T05:00:00Z'))
     writes = []; committed = []; savepoint = []; blocked = undefined
     newerContract = false
+    assistanceBlocked = false
     contracts = [1, 2].map((id) => ({ id, uid: uid(id), employee_id: id,
       status: 'ACTIVE', employeeStatus: 'ACTIVE', site: 'JEPARA', siteId: 1,
       start_date: '2026-01-01', end_date: '2026-12-31', endDate: '2026-12-31',
@@ -37,6 +39,8 @@ describe('batch Resign / PHK real lifecycle with transactional connection', () =
       return [{ affectedRows: 1 }]
     })
     db.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql === 'SELECT id FROM employees WHERE id=? FOR UPDATE') return [[{ id: 1 }]]
+      if (sql.includes('SELECT uid FROM employee_site_assistances')) return [assistanceBlocked ? [{ uid: uid(99) }] : []]
       if (sql.startsWith('SAVEPOINT')) { savepoint = [...writes]; return [] }
       if (sql.startsWith('ROLLBACK TO SAVEPOINT')) { writes = [...savepoint]; return [] }
       if (sql.includes('SELECT DISTINCT e.id')) return [contracts.map((c) => ({ id: c.employee_id }))]
@@ -57,6 +61,13 @@ describe('batch Resign / PHK real lifecycle with transactional connection', () =
   })
   afterEach(() => vi.useRealTimers())
 
+  it.each(['2026-12-05', '2026-12-07'])('blocks ending employment during perbantuan from %s before any write', async effectiveDate => {
+    assistanceBlocked = true
+    await expect(batchContractStatusChange([item(1, 'RESIGN', effectiveDate)], auth, false)).rejects.toMatchObject({ status: 409 })
+    expect(db.execute).not.toHaveBeenCalled()
+    expect(db.commit).not.toHaveBeenCalled()
+    expect(db.rollback).toHaveBeenCalledOnce()
+  })
   it('commits mixed immediate ACTIVE and EXPIRED closure once and preserves expired contract', async () => {
     contracts[1].status = 'EXPIRED'; contracts[1].end_date = '2026-12-04'
     const result = await batchContractStatusChange([item(1), item(2, 'TERMINATE')], auth, false)
