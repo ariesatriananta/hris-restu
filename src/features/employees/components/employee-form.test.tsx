@@ -13,6 +13,27 @@ vi.mock('@/hooks/use-unsaved-changes', () => ({
 }))
 
 describe('EmployeeForm', () => {
+  it('menampilkan nama panggilan otomatis pada pembuatan baru', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <EmployeeForm
+          onSubmit={vi.fn()}
+          onCancel={() => {}}
+          disableLookupQuery
+        />
+      </QueryClientProvider>
+    )
+    await expect
+      .element(screen.getByPlaceholder('Otomatis saat disimpan'))
+      .toHaveAttribute('readonly')
+    await expect
+      .element(screen.getByPlaceholder('Otomatis saat disimpan'))
+      .toHaveValue('')
+  })
+
   it('tetap menolak tanggal kosong pada arsip legacy tanpa mengarang tanggal', async () => {
     const onSubmit = vi.fn()
     const employee = {

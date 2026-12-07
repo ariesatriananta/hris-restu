@@ -107,7 +107,7 @@ const sourceFiles = ['PHOTO', 'KTP', 'KK'].map((kind, index) => ({
 
 const validInput = {
   fullName: 'Pelamar Contoh',
-  nickname: null,
+  nickname: null as string | null,
   employeeType: 'BORONGAN',
   site: 'JEPARA',
   department: 'Produksi',
@@ -156,6 +156,7 @@ function conversionConnection(options?: {
   candidateDuplicate?: boolean
   numberTaken?: boolean
   identityOwner?: string
+  existingNames?: Array<{ fullName: string; nickname?: string }>
 }) {
   let fileSequence = 100
   let claimedIdentity: unknown
@@ -169,6 +170,8 @@ function conversionConnection(options?: {
   }
   conn.query.mockImplementation(async (sqlValue: unknown) => {
     const sql = String(sqlValue)
+    if (sql === 'SELECT id FROM sites WHERE id=? FOR UPDATE') return [[{ id: 1 }]]
+    if (sql.includes('SELECT full_name fullName,nickname FROM employees')) return [options?.existingNames ?? []]
     if (sql.includes('FROM employee_identity_keys')) return [[{ identityUid: options?.identityOwner ?? claimedIdentity }]]
     if (sql.includes('FROM recruitment_candidates rc') && sql.includes('FOR UPDATE'))
       return [options?.candidateRows ?? [candidate()]]
@@ -302,6 +305,17 @@ describe('Recruitment candidate conversion API', () => {
     )
     expect(body.lookups.departments[0].name).toBe('Produksi')
     expect(mocks.query.mock.calls[0][1]).toEqual([candidateUid, 'JEPARA'])
+  })
+
+  it('generates nickname from existing names while preserving the official conversion name', async () => {
+    const conn = conversionConnection({ existingNames: [{ fullName: 'PELAMAR CONTOH [2]' }] })
+    mocks.getConnection.mockResolvedValue(conn)
+    const response = await request(`/candidates/${candidateUid}/convert`, convertBody({ ...validInput, nickname: 'Ignored manual nickname' }))
+    expect(response.status).toBe(201)
+    const [sql, values] = conn.execute.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO employees'))!
+    const columns = String(sql).split('employees(')[1].split(')')[0].split(',').map(column => column.trim())
+    expect(values[columns.indexOf('full_name')]).toBe('Pelamar Contoh')
+    expect(values[columns.indexOf('nickname')]).toBe('Pelamar Contoh [3]')
   })
 
   it('membuat karyawan Nonaktif, histori awal, dokumen, event, dan audit secara atomik', async () => {

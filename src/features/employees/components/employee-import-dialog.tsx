@@ -204,6 +204,9 @@ export function EmployeeImportDialog({
       ['2. Header bertanda * wajib diisi. Header tanpa * bersifat opsional.'],
       ['3. EMPLOYEE_TYPE: BORONGAN, HARIAN, BULANAN, atau TRAINING.'],
       [
+        'NICKNAME dibuat otomatis dari FULL_NAME saat disimpan; isian NICKNAME pada file tidak digunakan. Nama sama dalam satu site mendapat nomor pembeda.',
+      ],
+      [
         'IS_POCOKAN opsional: Ya/Tidak (true/false atau 1/0 juga diterima). Kosong berarti Tidak. ORIGIN_FACTORY opsional dan hanya disimpan jika Pocokan Ya.',
       ],
       [
@@ -275,7 +278,8 @@ export function EmployeeImportDialog({
                   <p className='font-medium'>Mulai dari template resmi</p>
                   <p className='text-sm text-muted-foreground'>
                     Template berisi kode master aktif sesuai akses site Anda.
-                    Kolom bertanda <strong>*</strong> wajib diisi.
+                    Kolom bertanda <strong>*</strong> wajib diisi. Nama
+                    panggilan dibuat otomatis saat import disimpan.
                   </p>
                 </div>
               </div>

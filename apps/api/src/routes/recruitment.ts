@@ -14,6 +14,7 @@ import {
   reserveEmployeeNumber,
 } from '../lib/employee-number.js'
 import { ApiError } from '../lib/errors.js'
+import { reserveEmployeeNickname } from '../lib/employee-nickname.js'
 import { claimEmployeeIdentityKeys } from '../lib/employee-identity.js'
 import { educationLevelSchema } from '../lib/education-level.js'
 import {
@@ -660,6 +661,7 @@ recruitmentRouter.post(
         input,
         Number(candidate.siteId)
       )
+      const nickname = await reserveEmployeeNickname(conn, Number(refs.siteId), input.fullName)
       const [duplicateRows] = await conn.query<RowDataPacket[]>(
         `SELECT uid,employee_number employeeNumber FROM employees
          WHERE national_id_number=?${input.email ? ' OR LOWER(email)=LOWER(?)' : ''}
@@ -810,7 +812,7 @@ recruitmentRouter.post(
           refs.workGroupId,
           refs.productionModuleSectionId,
           input.fullName,
-          empty(input.nickname),
+          nickname,
           input.nationalIdNumber,
           input.familyCardNumber,
           input.gender,

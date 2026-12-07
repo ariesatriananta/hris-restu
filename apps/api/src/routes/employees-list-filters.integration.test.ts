@@ -51,6 +51,15 @@ describe('Employee list production filters', () => {
     mocks.auth.siteAccess = ['JEPARA']
   })
 
+  it('searches both the official name and the generated nickname', async () => {
+    mocks.query.mockResolvedValueOnce([[{ total: 0 }]]).mockResolvedValueOnce([[]])
+    expect((await request('query=Nama%20%5B2%5D')).status).toBe(200)
+    for (const [sql, parameters] of mocks.query.mock.calls) {
+      expect(sql).toContain('e.nickname LIKE ?')
+      expect(parameters.slice(0, 4)).toEqual(Array(4).fill('%Nama [2]%'))
+    }
+  })
+
   it('uses the same Pocokan filter for count and page, preserving site access', async () => {
     mocks.query.mockResolvedValueOnce([[{ total: 0 }]]).mockResolvedValueOnce([[]])
     expect((await request('isPocokan=false')).status).toBe(200)

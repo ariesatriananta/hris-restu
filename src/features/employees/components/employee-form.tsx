@@ -528,7 +528,13 @@ export function EmployeeForm({
               <Input value={employeeNumberPreview} readOnly disabled />
             </Field>
             {textField('fullName', 'Nama lengkap')}
-            {textField('nickname', 'Nama panggilan')}
+            {employee ? (
+              textField('nickname', 'Nama panggilan')
+            ) : (
+              <Field label='Nama panggilan'>
+                <Input value='' placeholder='Otomatis saat disimpan' readOnly />
+              </Field>
+            )}
             <Field
               label='Karyawan Pocokan'
               error={form.formState.errors.isPocokan?.message}

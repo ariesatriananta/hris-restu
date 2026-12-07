@@ -41,6 +41,7 @@ beforeEach(() => {
     return [[]]
   })
   conn.query.mockImplementation(async (sql: string) => {
+    if (sql.includes('SELECT full_name fullName,nickname')) return [[{ fullName: employee.fullName, nickname: 'Synthetic employee [4]' }]]
     if (sql.includes('previousEmployeeId')) return [periods]
     if (sql.includes('FROM employee_contracts')) return [contracts]
     if (sql.includes('FROM scheduled_employee_mutations')) return [mutations]
@@ -77,6 +78,8 @@ it('creates a new inactive employment with the same identity and fresh number; s
   expect(values[columns.indexOf('previous_employee_id')]).toBe(1)
   expect(values[columns.indexOf('employee_status_id')]).toBe(3)
   expect(values[columns.indexOf('photo_file_id')]).toBeNull()
+  expect(values[columns.indexOf('full_name')]).toBe(employee.fullName)
+  expect(values[columns.indexOf('nickname')]).toBe('Synthetic employee [5]')
   expect(mock.execute.mock.calls.map(([sql]) => sql)).toEqual([expect.stringContaining('INSERT INTO employees'), expect.stringContaining('INSERT INTO employee_employment_histories')])
   expect(conn.commit).toHaveBeenCalledOnce()
   expect(conn.release).toHaveBeenCalledOnce()

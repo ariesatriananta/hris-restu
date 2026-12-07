@@ -84,7 +84,7 @@ it.each([
   [{ isPocokan: false, originFactory: 'discard' }, false, null],
   [{ isPocokan: true, originFactory: '' }, true, null],
 ])('creates metadata without changing inactive registration or initial employment (%j)', async (fields, flag, factory) => {
-  const conn = { execute: db.execute, query: vi.fn(async () => [[{ id: 1 }]]),
+  const conn = { execute: db.execute, query: vi.fn(async (sql: string) => sql.includes('SELECT full_name fullName,nickname') ? [[]] : [[{ id: 1 }]]),
     beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() }
   db.getConnection.mockResolvedValue(conn)
   db.query.mockResolvedValueOnce([[{ siteId: 1, employeeNumberPrefix: 'TST', typeId: 2, statusId: 3 }]])
@@ -102,7 +102,7 @@ it.each([
 })
 
 it('imports spreadsheet Ya plus factory through normalization into the employee INSERT', async () => {
-  const conn = { execute: db.execute, query: vi.fn(async () => [[{ id: 1 }]]),
+  const conn = { execute: db.execute, query: vi.fn(async (sql: string) => sql.includes('SELECT full_name fullName,nickname') ? [[]] : [[{ id: 1 }]]),
     beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() }
   db.getConnection.mockResolvedValue(conn)
   db.query.mockResolvedValueOnce([[{ site: 'JEPARA', department: 'Synthetic department', position: 'Synthetic position',
