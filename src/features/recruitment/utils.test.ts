@@ -81,6 +81,8 @@ describe('Rekrutmen internal', () => {
     )
 
     const result = recruitmentConversionInput({
+      isPocokan: true,
+      originFactory: 'Pabrik Uji',
       fullName: 'SITI AMINAH',
       employeeType: 'BORONGAN',
       employeeStatus: 'INACTIVE',
@@ -96,6 +98,7 @@ describe('Rekrutmen internal', () => {
         sizeBytes: 10,
       },
     })
+    expect(result).toMatchObject({ isPocokan: true, originFactory: 'Pabrik Uji' })
     expect(result).not.toHaveProperty('employeeStatus')
     expect(result).not.toHaveProperty('photo')
   })

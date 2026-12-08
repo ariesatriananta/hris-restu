@@ -307,6 +307,32 @@ describe('Recruitment candidate conversion API', () => {
     expect(mocks.query.mock.calls[0][1]).toEqual([candidateUid, 'JEPARA'])
   })
 
+  it.each([
+    [{ isPocokan: false }, false, null],
+    [{ isPocokan: true, originFactory: ' Pabrik Uji ' }, true, 'Pabrik Uji'],
+    [{ isPocokan: false, originFactory: 'Diabaikan' }, false, null],
+  ])('accepts employee form Pocokan metadata and persists normalized values (%j)', async (fields, flag, factory) => {
+    const conn = conversionConnection()
+    mocks.getConnection.mockResolvedValue(conn)
+    const response = await request(`/candidates/${candidateUid}/convert`, convertBody({ ...validInput, ...fields }))
+    expect(response.status).toBe(201)
+    const [sql, values] = conn.execute.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO employees'))!
+    const columns = String(sql).split('employees(')[1].split(')')[0].split(',').map(column => column.trim())
+    expect(String(sql).match(/\?/g)?.length).toBe(values.length)
+    expect(values[columns.indexOf('is_pocokan')]).toBe(flag)
+    expect(values[columns.indexOf('origin_factory')]).toBe(factory)
+    expect(mocks.writeAudit).toHaveBeenCalledWith(expect.objectContaining({
+      table: 'employees', afterData: expect.objectContaining({ isPocokan: flag, originFactory: factory }),
+    }), conn)
+    expect(conn.commit).toHaveBeenCalledOnce()
+  })
+
+  it('still rejects unknown fields rather than silently dropping them', async () => {
+    const response = await request(`/candidates/${candidateUid}/convert`, convertBody({ ...validInput, unexpectedField: true } as typeof validInput))
+    expect(response.status).toBe(422)
+    expect(mocks.getConnection).not.toHaveBeenCalled()
+  })
+
   it('generates nickname from existing names while preserving the official conversion name', async () => {
     const conn = conversionConnection({ existingNames: [{ fullName: 'PELAMAR CONTOH [2]' }] })
     mocks.getConnection.mockResolvedValue(conn)

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { googleDriveDocument } from '../lib/google-drive-document.js'
 import { recruitmentLegacy, recruitmentLegacyNumber, recruitmentMissingFields, recruitmentFile, recruitmentLegacyDefaults } from '../lib/recruitment-legacy.js'
+import { pocokanFields, resolvePocokan } from '../lib/employee-pocokan.js'
 import { employeeNoteInput } from '../lib/employee-archive-policy.js'
 import { Router } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2'
@@ -137,6 +138,7 @@ const optionalEmail = z
   .transform((value) => value || undefined)
 const conversionEmployeeInput = z
   .object({
+    ...pocokanFields,
     fullName: z.string().trim().min(2).max(150),
     nickname: optionalText,
     employeeType: z.enum(['BORONGAN', 'HARIAN', 'BULANAN', 'TRAINING']),
@@ -789,18 +791,19 @@ recruitmentRouter.post(
         nationalIdNumber: input.nationalIdNumber,
         email: input.email,
       })
+      const pocokan = resolvePocokan(input)
       const [employeeInsert] = await conn.execute<ResultSetHeader>(
         `INSERT INTO employees(
           uid,employee_number,employee_type_id,employee_status_id,current_site_id,
           current_department_id,current_position_id,current_work_group_id,
-          current_production_module_section_id,full_name,nickname,national_id_number,
+          current_production_module_section_id,full_name,nickname,is_pocokan,origin_factory,national_id_number,
           family_card_number,gender,birth_place,birth_date,marital_status,religion,education_level,
           address,rtrw,kelurahan,kecamatan,city,province,postal_code,phone,email,
           emergency_contact_name,emergency_contact_phone,emergency_contact_relation,
           bank_name,bank_account_number,bank_account_name,tax_number,
           bpjs_health_number,bpjs_employment_number,join_date,join_date_training,
           join_date_borong,permanent_date,photo_file_id,notes,created_by,updated_by)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           employeeUid,
           employeeNumber,
@@ -813,6 +816,8 @@ recruitmentRouter.post(
           refs.productionModuleSectionId,
           input.fullName,
           nickname,
+          pocokan.isPocokan,
+          pocokan.originFactory,
           input.nationalIdNumber,
           input.familyCardNumber,
           input.gender,
@@ -944,6 +949,7 @@ recruitmentRouter.post(
           afterData: {
             employeeNumber,
             employeeStatus: 'INACTIVE',
+            ...pocokan,
             candidateUid,
           },
         },
